@@ -187,12 +187,18 @@ jobs:
   # A backup nobody has restored is a file, not a backup. This takes a real one
   # and restores it into a second database on every push, so the day it is
   # needed is not the first time anyone has tried.
+  #
+  # On Postgres 17, the version production runs on Neon, with the dump and
+  # restore tools run inside that same container. The runner's own pg_dump is
+  # whatever version the image ships, and it was newer than the server here: it
+  # wrote `SET transaction_timeout`, which a 16 server does not know, and the
+  # restore stopped on it. Tools and server now cannot drift apart.
   backup-restore:
     name: Backup and restore
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: caresync
           POSTGRES_PASSWORD: caresync
@@ -212,6 +218,7 @@ jobs:
       BACKUP_ENCRYPTION_KEY: ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100
       BACKUP_DIR: /tmp/caresync-backups
       NODE_ENV: test
+      PG_DOCKER_CONTAINER: ${{ job.services.postgres.id }}
 
     steps:
       - uses: actions/checkout@v4
@@ -235,8 +242,8 @@ jobs:
         run: npx ts-node prisma/seed.ts
         working-directory: apps/api
 
-      # The runner already has the postgres client tools, so PG_DOCKER_CONTAINER
-      # stays unset here and pg_dump runs directly.
+      # pg_dump runs inside the database's own container (PG_DOCKER_CONTAINER
+      # above), so its version is the server's. See the note on this job.
       - name: Take a backup
         run: npm run backup
 

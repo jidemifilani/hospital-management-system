@@ -1,5 +1,6 @@
 import { PrismaClient, StaffRole, UserStatus, ServiceCategory } from "@prisma/client";
 import bcrypt from "bcrypt";
+import { DEFAULT_CHART } from "../src/accounting/chart-of-accounts";
 
 const prisma = new PrismaClient();
 
@@ -256,6 +257,42 @@ async function main() {
       organizationId: org.id,
     },
   });
+
+  // The chart of accounts, as the first-run command and a new branch get it.
+  // Without one nothing posts: an invoice is issued and no receivable appears,
+  // which is what the accounting and statement tests found on a fresh
+  // database. Parents come before children in DEFAULT_CHART.
+  const accountIds = new Map<string, string>();
+  for (const a of DEFAULT_CHART) {
+    const account = await prisma.account.upsert({
+      where: { code_organizationId: { code: a.code, organizationId: org.id } },
+      update: {},
+      create: {
+        code: a.code,
+        name: a.name,
+        type: a.type,
+        isPostable: a.isPostable ?? true,
+        isIntercompany: a.isIntercompany ?? false,
+        parentId: a.parent ? (accountIds.get(a.parent) ?? null) : null,
+        organizationId: org.id,
+      },
+    });
+    accountIds.set(a.code, account.id);
+  }
+  console.log(`   ${DEFAULT_CHART.length} accounts in the chart`);
+
+  // Somewhere to keep stock. Receiving anything needs a location, and the till
+  // sells out of the pharmacy store.
+  for (const loc of [
+    { code: "MAIN_STORE", name: "Main Store", type: "MAIN_STORE" as const },
+    { code: "PHARMACY", name: "Pharmacy Store", type: "PHARMACY" as const },
+  ]) {
+    await prisma.stockLocation.upsert({
+      where: { code_organizationId: { code: loc.code, organizationId: org.id } },
+      update: {},
+      create: { ...loc, organizationId: org.id },
+    });
+  }
 
   // Beds, by ward class — each linked to its nightly bed-charge service item
   const bedDeptId = departments["IPD"]!.id;

@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type APIRequestContext } from "@playwright/test";
 import { apiToken, API_BASE, uniqueSuffix } from "./helpers";
 
 /**
@@ -7,7 +7,37 @@ import { apiToken, API_BASE, uniqueSuffix } from "./helpers";
  * database id, a result that could not leave the screen, and an error message
  * the screen threw away.
  */
+/**
+ * Everything these need is made here. They used to take whatever the database
+ * held: on a fresh one — CI's — the lab report test skipped every time, so it
+ * had never checked anything there, and the dispense test only ran because an
+ * earlier file happened to leave a prescription pending.
+ */
+async function fixturePatient(request: APIRequestContext, headers: Record<string, string>) {
+  const s = uniqueSuffix();
+  const res = await request.post(`${API_BASE}/patients`, {
+    headers,
+    data: {
+      firstName: "Fixture",
+      lastName: `Reported${s}`,
+      dateOfBirth: "1979-03-02",
+      gender: "FEMALE",
+      phone: `+23481${Date.now().toString().slice(-8)}`,
+      emergencyContactName: "Kin",
+      emergencyContactPhone: "+2348011112222",
+      emergencyContactRelation: "Husband",
+    },
+  });
+  expect(res.status(), await res.text()).toBe(201);
+  return (await res.json()).id as string;
+}
+
 test.describe("reported issues", () => {
+  test.beforeAll(async ({ request }) => {
+    // The table the first test edits must have a row in it.
+    await fixturePatient(request, { Authorization: `Bearer ${await apiToken(request)}` });
+  });
+
   test("a patient can be edited from the table", async ({ page }) => {
     await page.goto("/patients");
 
@@ -56,15 +86,31 @@ test.describe("reported issues", () => {
   });
 
   test("a verified lab result can be printed", async ({ page, request }) => {
-    const token = await apiToken(request);
-    const orders = await (
-      await request.get(`${API_BASE}/lab/orders?limit=20`, {
-        headers: { Authorization: `Bearer ${token}` },
-      })
-    ).json();
-    const list = Array.isArray(orders) ? orders : (orders.data ?? []);
-    const withResults = list.find((o: any) => ["RESULTED", "VERIFIED"].includes(o.status));
-    test.skip(!withResults, "no resulted lab order in this database to print");
+    const headers = { Authorization: `Bearer ${await apiToken(request)}` };
+    const patientId = await fixturePatient(request, headers);
+
+    const order = await request.post(`${API_BASE}/lab/orders`, {
+      headers,
+      data: { patientId, tests: ["Full blood count"], sampleType: "BLOOD" },
+    });
+    expect(order.status(), await order.text()).toBe(201);
+    const withResults = await order.json();
+
+    for (const [method, path, data] of [
+      ["patch", "collect", undefined],
+      [
+        "post",
+        "results",
+        { results: [{ testName: "Haemoglobin", result: "13.2", unit: "g/dL", normalRange: "12-16" }] },
+      ],
+      ["patch", "verify", undefined],
+    ] as const) {
+      const res = await request[method](`${API_BASE}/lab/orders/${withResults.id}/${path}`, {
+        headers,
+        data,
+      });
+      expect(res.ok(), `${path}: ${await res.text()}`).toBe(true);
+    }
 
     await page.goto(`/print/lab/${withResults.id}`);
 
@@ -79,14 +125,35 @@ test.describe("reported issues", () => {
   });
 
   test("a dispense that cannot be filled says why", async ({ page, request }) => {
-    const token = await apiToken(request);
-    const res = await request.get(`${API_BASE}/pharmacy/prescriptions?limit=10`, {
-      headers: { Authorization: `Bearer ${token}` },
+    const headers = { Authorization: `Bearer ${await apiToken(request)}` };
+    const patientId = await fixturePatient(request, headers);
+    const s = uniqueSuffix();
+
+    // A drug the pharmacy has none of, so the dispense has to fail, and say so.
+    const drug = await request.post(`${API_BASE}/pharmacy/drugs`, {
+      headers,
+      data: { name: `Unstocked ${s}`, code: `UNS${s}`, category: "DRUG", unit: "tab", sellingPrice: 50 },
     });
-    const body = await res.json();
-    const list = Array.isArray(body) ? body : (body.data ?? []);
-    const pending = list.find((p: any) => p.status === "PENDING");
-    test.skip(!pending, "no pending prescription to dispense");
+    expect(drug.status(), await drug.text()).toBe(201);
+
+    const created = await request.post(`${API_BASE}/pharmacy/prescriptions`, {
+      headers,
+      data: {
+        patientId,
+        acknowledgeWarnings: true,
+        items: [
+          {
+            drugItemId: (await drug.json()).id,
+            dosage: "1 tab",
+            frequency: "twice daily",
+            duration: "5 days",
+            quantity: 10,
+          },
+        ],
+      },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    const pending = await created.json();
 
     await page.goto("/pharmacy");
     const row = page.getByRole("row").filter({ hasText: pending.prescriptionNo });

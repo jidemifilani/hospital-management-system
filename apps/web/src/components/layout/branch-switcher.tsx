@@ -38,15 +38,19 @@ export function BranchSwitcher({ organizationId, organizationName, branchCount }
   const [open, setOpen] = useState(false);
   const [switchingTo, setSwitchingTo] = useState<string | null>(null);
 
+  // Asked for on every page, not only when the menu opens. The count signed
+  // into the session is as old as the session: somebody given a second branch
+  // — or who has just opened one — was shown no way to reach it until their
+  // token was next refreshed, a quarter of an hour later.
   const { data: branches, isLoading, isError, refetch } = useQuery<BranchSummary[]>({
     queryKey: ["my-branches"],
     queryFn: () => api.get("/auth/branches").then((r) => r.data),
-    enabled: open,
+    staleTime: 5 * 60_000,
   });
 
   const name = <span className="max-w-[10rem] truncate sm:max-w-[16rem]">{organizationName}</span>;
 
-  if (branchCount <= 1) {
+  if ((branches?.length ?? branchCount) <= 1) {
     return (
       <span className="flex items-center gap-2 text-sm font-medium">
         <Building2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
