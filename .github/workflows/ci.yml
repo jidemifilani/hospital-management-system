@@ -269,9 +269,35 @@ jobs:
   # exercised it: both Dockerfiles pruned a workspace name that does not exist
   # (`api` rather than `@hms/api`), so neither image had ever been built. A
   # deployment path nobody runs is a deployment path that does not work.
+  #
+  # Building was not enough either. The API image built and then could not
+  # start, because the shared packages it requires were left out of it; nobody
+  # had run it. So it is run here, the way a first deploy runs it.
   images:
     name: Container images
     runs-on: ubuntu-latest
+    services:
+      # 17, as on Neon: the image's own migrations run against it.
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: caresync
+          POSTGRES_PASSWORD: caresync
+          POSTGRES_DB: caresync
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U caresync"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -283,8 +309,42 @@ jobs:
           context: .
           file: apps/api/Dockerfile
           push: false
+          # Into the local engine, so the next step can run it.
+          load: true
+          tags: caresync-api:ci
           cache-from: type=gha,scope=api
           cache-to: type=gha,mode=max,scope=api
+
+      - name: The API image migrates, sets up a first hospital, starts and signs in
+        env:
+          DB: postgresql://caresync:caresync@localhost:5432/caresync
+        run: |
+          # Throwaway values for a database that lives as long as this job.
+          run() {
+            docker run --rm --network host \
+              -e NODE_ENV=production -e DATABASE_URL="$DB" -e DIRECT_URL="$DB" \
+              -e REDIS_URL=redis://localhost:6379 \
+              -e JWT_ACCESS_SECRET=ci-access-secret-not-used-anywhere-real-0000000000000000 \
+              -e FIELD_ENCRYPTION_KEY=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff \
+              "$@"
+          }
+          run caresync-api:ci npx prisma migrate deploy
+          run -e BOOTSTRAP_HOSPITAL_NAME="CI Hospital" -e BOOTSTRAP_ADMIN_EMAIL=ci@example.test \
+              -e BOOTSTRAP_ADMIN_FIRST_NAME=Ci -e BOOTSTRAP_ADMIN_LAST_NAME=Admin \
+              -e BOOTSTRAP_ADMIN_PASSWORD=ci-only-password-1 caresync-api:ci node dist/cli/bootstrap.js
+
+          run -d --name api caresync-api:ci > /dev/null
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:4000/api/v1/health > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://localhost:4000/api/v1/health || { echo "the API never answered:"; docker logs api; exit 1; }
+
+          curl -sf -X POST http://localhost:4000/api/v1/auth/login \
+            -H 'content-type: application/json' \
+            -d '{"email":"ci@example.test","password":"ci-only-password-1"}' \
+            | grep -q accessToken || { echo "could not sign in:"; docker logs api; exit 1; }
+          echo "Migrated, set up, started and signed in."
 
       - name: Build the web image
         uses: docker/build-push-action@v6

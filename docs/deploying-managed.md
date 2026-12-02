@@ -6,9 +6,9 @@ For whoever puts this live. The alternative — one server running
 | Piece | Where | Why there |
 |---|---|---|
 | Web app | Vercel | It is a Next.js app; this is the one obvious fit. |
-| API | Render (Docker, always-on) | The scheduled jobs need a long-running process. Functions cannot host it. |
+| API | Render (Docker, always-on) | The scheduled jobs and the messaging socket need a long-running process. Functions cannot host either. |
 | Postgres | Neon | Branching and point-in-time restore. |
-| Redis | Upstash | Rate-limit counters and the job queue. |
+| Redis | Upstash | Rate-limit counters, the job queue, and carrying message notices between API instances. |
 | Documents | Cloudflare R2 or AWS S3 | A container filesystem does not survive a deploy. |
 | Nightly dump | Render cron → the same bucket | The sidecar in `docker-compose.yml` has nowhere to run here. |
 
@@ -64,6 +64,11 @@ back to per-instance memory and log once every 30 seconds. **That log line is
 worth an alert**, because while it is appearing the login limit is weaker than
 it looks.
 
+Messaging uses Redis publish/subscribe to tell every API instance that a
+conversation changed. Without it messages are still stored and still arrive,
+but somebody connected to another instance sees them up to half a minute late.
+That logs `Messaging cannot reach Redis`, also once every 30 seconds.
+
 ## 3. The document bucket
 
 Create a **private** bucket. Downloads are streamed back through the API so
@@ -97,6 +102,20 @@ Point Render at the repository and let it read `render.yaml`, then fill in the
 The service binds whatever port Render injects as `PORT`. Health checks hit
 `/api/v1/health`, which reports database latency as well as liveness.
 
+`TRUST_PROXY_HOPS` is set to `1` in `render.yaml`: the number of proxies in
+front of the API. Rate limits and the audit trail record the caller's address,
+and this decides which address that is. Too low, and everybody shares the
+proxy's address and so one rate limit. Too high, and the API believes whatever
+a caller writes in `X-Forwarded-For`, which is how a login limit gets walked
+round. Check it after the first deploy (see *Verifying it*).
+
+Leave `PRIMARY_ORG_SLUG` empty until there is more than one hospital. It names
+the one whose public website and pharmacy catalogue the site shows.
+
+The messaging socket is served by the API itself, under
+`/api/v1/realtime`. Render's web services carry WebSockets with no setting to
+change.
+
 Migrations run in `preDeployCommand`, before the new version takes traffic, and
 a failing migration stops the deploy rather than leaving a half-migrated
 database serving requests.
@@ -119,6 +138,12 @@ the build machine.
 
 Changing it later means **rebuilding**, not restarting.
 
+Leave the install command at its default. The shared `@hms/*` packages are
+built by the repository's root `prepare` script, which runs when dependencies
+are installed from the repository root, where the lockfile is. If the build
+log says `Cannot find module '@hms/config'`, the install ran somewhere else:
+set the install command to `cd ../.. && npm ci`.
+
 ## 6. DNS and the order of it
 
 Point the web domain at Vercel and, if you want one, the API domain at Render.
@@ -126,12 +151,41 @@ Then go back and correct `WEB_URL`, `CORS_ORIGINS`, `NEXTAUTH_URL` and
 `NEXT_PUBLIC_API_URL` to the real names, and **redeploy the web app** so the
 new API address is compiled in.
 
-## 7. First-run data
+## 7. The first hospital and its first administrator
 
 Do **not** seed. The seed creates accounts whose passwords are in the README,
-and it refuses to run when `NODE_ENV=production` for that reason. Create the
-real organisation, staff, service price list and payer contracts through the
-admin screens.
+and it refuses to run when `NODE_ENV=production` for that reason.
+
+Instead, once the first deploy is live, open a **Shell** on the API service in
+the Render dashboard and run:
+
+```bash
+BOOTSTRAP_HOSPITAL_NAME="St. Mary's Hospital" \
+BOOTSTRAP_ADMIN_EMAIL="you@hospital.ng" \
+BOOTSTRAP_ADMIN_FIRST_NAME="Ada" \
+BOOTSTRAP_ADMIN_LAST_NAME="Obi" \
+node dist/cli/bootstrap.js
+```
+
+It creates the hospital, an Administration department, the chart of accounts,
+and a super admin who can sign in at once. It makes up a password and prints
+it **once**; nothing else stores it. To choose one yourself instead, add
+`BOOTSTRAP_ADMIN_PASSWORD` (12 characters at least), but then it sits in the
+shell's history.
+
+It works exactly once. Against a database that already has a hospital in it,
+it refuses and changes nothing, so running it by mistake later is harmless.
+Put the variables on the command line as above, not in the service's
+environment, where they would outlive their use.
+
+Then sign in, and from the menu under your name choose **Change password**.
+After that, create the real staff, service price list and payer contracts
+through the admin screens.
+
+**More than one hospital?** Sign in as that first super admin, open
+**Hospital Group**, set the group up and open the other hospitals as branches
+from there. Each branch keeps its own patients, staff and books; somebody who
+works in two is added to the second rather than given a second account.
 
 ---
 
@@ -140,20 +194,37 @@ admin screens.
 In this order, because each one tells you something different:
 
 1. `GET /api/v1/health` returns `status: ok` with a database latency.
-2. Sign in on the web app. A failure here with a 401 and no error usually
+2. Open `GET /api/v1/health/whoami` in a browser. It answers with the address
+   the API thinks you have, and it should be your own public address. If it is
+   an address of Render's, raise `TRUST_PROXY_HOPS` by one. Then send it a
+   made-up `X-Forwarded-For` header (`curl -H "X-Forwarded-For: 1.2.3.4" …`):
+   if the answer changes to `1.2.3.4`, it is one too high, and lower it.
+3. Sign in on the web app. A failure here with a 401 and no error usually
    means `NEXTAUTH_URL` does not match the address in the browser.
-3. Upload a document, then **redeploy the API and download it again**. This is
+4. Sign in as two different people in two browsers and send a message from one
+   to the other. It should appear within a second without a reload. If it
+   only appears after half a minute, the socket is not getting through: look
+   for `/api/v1/realtime` in the browser's network tab, and check
+   `CORS_ORIGINS`.
+5. Upload a document, then **redeploy the API and download it again**. This is
    the one test that proves `STORAGE_DRIVER=s3` is really in effect; with local
    disk it will have vanished.
-4. Take a payment with a Paystack test key and confirm the callback lands back
+6. Take a payment with a Paystack test key and confirm the callback lands back
    on your own domain.
-5. Trigger a scheduled report and confirm it arrives.
-6. Run the backup job by hand from the Render dashboard. Check the object
+7. Trigger a scheduled report and confirm it arrives.
+8. Run the backup job by hand from the Render dashboard. Check the object
    appears in the bucket, and that the job **fails** if the bucket name is
    wrong — a backup that reports success while uploading nothing is worse than
    no backup.
-7. Restore that dump into a scratch Neon branch with `npm run backup:verify`.
-   A backup nobody has restored is a file, not a backup.
+9. Restore that dump into a scratch Neon branch with `npm run backup:verify`.
+   A backup nobody has restored is a file, not a backup. In the restored
+   copy, this should answer 117 or more; it is the rules that keep each
+   hospital's rows to itself, and a restore that lost them would look fine:
+
+   ```sql
+   SELECT count(*) FROM pg_trigger
+   WHERE tgname LIKE 'tenant_guard_%' AND tgparentid = 0 AND tgenabled = 'O';
+   ```
 
 ## Things worth knowing
 
@@ -164,6 +235,19 @@ host even at one instance, because a zero-downtime deploy runs the old and new
 copies together for about a minute — long enough for a 07:00 digest to go out
 twice. `render.yaml` still pins one instance, for Postgres connection limits
 rather than correctness.
+
+**One deployment can hold several hospitals, and keeps them apart three
+times over.** Every query a request makes is confined to the hospital it is
+signed in to; a row cannot be attached to another hospital's parent; and
+triggers in the database refuse any row that refers to another hospital's
+data, or moves from one to another, whatever wrote it. `npm run test:int` in
+`apps/api` checks all of it against a real database. It creates and removes
+two test hospitals, so run it against a scratch database, **never** against
+production.
+
+**A new table needs its trigger.** `npm run tenancy:sql` in `apps/api`
+prints the SQL for any table the migrations do not yet cover; put it in the
+migration that adds the table. CI fails until it is there.
 
 **Retention of the remote backups is a bucket lifecycle rule**, not something
 this code does. Deleting old backups is exactly the permission a compromised

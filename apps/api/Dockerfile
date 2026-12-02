@@ -51,6 +51,12 @@ RUN adduser --system --uid 1001 nestjs
 COPY --from=builder --chown=nestjs:nodejs /app/apps/api/dist ./dist
 COPY --from=builder --chown=nestjs:nodejs /app/apps/api/prisma ./prisma
 COPY --from=builder --chown=nestjs:nodejs /app/node_modules ./node_modules
+# The shared @hms/* packages. npm installs workspace packages as symlinks --
+# node_modules/@hms/config is ../../packages/config -- so copying node_modules
+# alone leaves them pointing at nothing. The image built, and the API died on
+# its first require of @hms/config, before it could answer a health check. CI
+# now starts this image, so it cannot be built and never run again.
+COPY --from=builder --chown=nestjs:nodejs /app/packages ./packages
 
 # Uploaded documents are written here, and in production they are patient
 # records. Created in the image, owned by the user that runs the API, so that
