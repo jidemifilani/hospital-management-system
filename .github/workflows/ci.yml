@@ -218,7 +218,6 @@ jobs:
       BACKUP_ENCRYPTION_KEY: ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100
       BACKUP_DIR: /tmp/caresync-backups
       NODE_ENV: test
-      PG_DOCKER_CONTAINER: ${{ job.services.postgres.id }}
 
     steps:
       - uses: actions/checkout@v4
@@ -242,10 +241,13 @@ jobs:
         run: npx ts-node prisma/seed.ts
         working-directory: apps/api
 
-      # pg_dump runs inside the database's own container (PG_DOCKER_CONTAINER
-      # above), so its version is the server's. See the note on this job.
+      # pg_dump runs inside the database's own container, so its version is the
+      # server's. See the note on this job. Set per step, not for the job:
+      # GitHub only allows the `job` context, which names the container, here.
       - name: Take a backup
         run: npm run backup
+        env:
+          PG_DOCKER_CONTAINER: ${{ job.services.postgres.id }}
 
       - name: Prove it is encrypted, and has a manifest
         run: |
@@ -260,11 +262,15 @@ jobs:
 
       - name: Restore it and check the result
         run: npm run backup:verify
+        env:
+          PG_DOCKER_CONTAINER: ${{ job.services.postgres.id }}
 
       # Restoring over a populated database without --force would be an easy
       # way to lose a hospital's records, so the refusal is part of the
       # contract and is checked here rather than trusted.
       - name: Refuses to overwrite a populated database
+        env:
+          PG_DOCKER_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           FILE=$(ls "$BACKUP_DIR"/*.dump.enc | head -1)
           if node scripts/restore.js "$FILE"; then
