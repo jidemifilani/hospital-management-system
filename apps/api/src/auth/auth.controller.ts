@@ -13,6 +13,8 @@ import { Throttle } from "@nestjs/throttler";
 import { LoginThrottlerGuard } from "../common/guards/login-throttler.guard";
 import { AuthService } from "./auth.service";
 import { LoginDto } from "./dto/login.dto";
+import { SwitchOrganizationDto } from "./dto/switch-organization.dto";
+import { ChangePasswordDto } from "./dto/change-password.dto";
 import { JwtAuthGuard } from "../common/guards/jwt-auth.guard";
 import { CurrentUser } from "../common/decorators/current-user.decorator";
 import type { JwtPayload } from "@hms/types";
@@ -39,8 +41,10 @@ export class AuthController {
   @Throttle({ default: { limit: loginLimit, ttl: loginTtlMs } })
   @HttpCode(HttpStatus.OK)
   async login(@Body() dto: LoginDto, @Req() req: Request) {
-    const ip = (req.headers["x-forwarded-for"] as string) ?? req.ip;
-    return this.authService.login(dto, ip, req.headers["user-agent"]);
+    // req.ip, never the X-Forwarded-For header itself: the header is whatever
+    // the caller typed. Express works req.ip out from it only as far as the
+    // proxies it has been told to trust. See TRUST_PROXY_HOPS.
+    return this.authService.login(dto, req.ip, req.headers["user-agent"]);
   }
 
   @Post("refresh")
@@ -59,6 +63,42 @@ export class AuthController {
   @Get("me")
   me(@CurrentUser() user: JwtPayload) {
     return user;
+  }
+
+  /** The branches the signed-in person may work in. */
+  @UseGuards(JwtAuthGuard)
+  @Get("branches")
+  branches(@CurrentUser() user: JwtPayload) {
+    return this.authService.branchesFor(user.sub, user.organizationId);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post("switch-branch")
+  @HttpCode(HttpStatus.OK)
+  switchBranch(
+    @Body() dto: SwitchOrganizationDto,
+    @CurrentUser() user: JwtPayload,
+    @Req() req: Request,
+  ) {
+    return this.authService.switchOrganization(
+      user.sub,
+      dto.organizationId,
+      dto.refreshToken,
+      req.ip,
+      req.headers["user-agent"],
+    );
+  }
+
+  /**
+   * Limited like sign-in, because it answers whether a password is right. The
+   * application-wide guard applies it, and counts by person once signed in.
+   */
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: loginLimit, ttl: loginTtlMs } })
+  @Post("change-password")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  async changePassword(@Body() dto: ChangePasswordDto, @CurrentUser() user: JwtPayload) {
+    await this.authService.changePassword(user.sub, dto);
   }
 
   @UseGuards(JwtAuthGuard)

@@ -42,7 +42,9 @@ export default function PortalShopPage() {
   const { data: catalog = [], isLoading } = useQuery<CatalogItem[]>({
     queryKey: ["shop-catalog"],
     queryFn: () =>
-      portalApi.get("/shop/catalog").then((r) => r.data),
+      // A signed-in patient's own hospital, which is the only one that can fill
+      // their order. Anybody else sees the website's.
+      portalApi.get(getPortalPatient() ? "/shop/my-catalog" : "/shop/catalog").then((r) => r.data),
     staleTime: 120_000,
   });
 

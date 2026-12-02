@@ -201,8 +201,14 @@ async function main() {
     },
   });
 
+  await prisma.organizationMembership.upsert({
+    where: { userId_organizationId: { userId: adminUser.id, organizationId: org.id } },
+    update: {},
+    create: { userId: adminUser.id, organizationId: org.id, role: StaffRole.SUPER_ADMIN },
+  });
+
   await prisma.staff.upsert({
-    where: { userId: adminUser.id },
+    where: { userId_organizationId: { userId: adminUser.id, organizationId: org.id } },
     update: {},
     create: {
       employeeId: "ADM-00000001",
@@ -229,8 +235,14 @@ async function main() {
     },
   });
 
+  await prisma.organizationMembership.upsert({
+    where: { userId_organizationId: { userId: doctorUser.id, organizationId: org.id } },
+    update: {},
+    create: { userId: doctorUser.id, organizationId: org.id, role: StaffRole.DOCTOR },
+  });
+
   await prisma.staff.upsert({
-    where: { userId: doctorUser.id },
+    where: { userId_organizationId: { userId: doctorUser.id, organizationId: org.id } },
     update: {},
     create: {
       employeeId: "DOC-00000001",

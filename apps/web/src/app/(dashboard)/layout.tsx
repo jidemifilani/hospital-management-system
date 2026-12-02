@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { Sidebar } from "@/components/layout/sidebar";
 import { TopBar } from "@/components/layout/topbar";
 import { CommandPalette } from "@/components/layout/command-palette";
+import { BranchGuard } from "@/components/layout/branch-guard";
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
   const session = await getServerSession(authOptions);
@@ -18,6 +19,10 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   return (
     <div className="flex h-screen overflow-hidden bg-background">
+      <BranchGuard
+        organizationId={session.user.organizationId}
+        organizationName={session.user.organizationName}
+      />
       <Sidebar />
       <div className="flex flex-1 flex-col overflow-hidden">
         <TopBar session={session} />

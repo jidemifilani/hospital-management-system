@@ -29,8 +29,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
-      # `npm ci` runs each workspace package's prepare script, which is what
-      # builds @hms/config, @hms/types and @hms/utils into dist.
+      # `npm ci` runs the root prepare script, which builds @hms/config,
+      # @hms/types and @hms/utils into dist, in order.
       - run: npm ci
 
       # The Prisma client is generated code the types depend on; without it
@@ -84,6 +84,8 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://caresync:caresync@localhost:5432/caresync
+      # Named by the schema, so every prisma command needs it. No pooler here.
+      DIRECT_URL: postgresql://caresync:caresync@localhost:5432/caresync
       REDIS_URL: redis://localhost:6379
       JWT_ACCESS_SECRET: ci-access-secret-not-used-anywhere-real-0000000000000000
       NEXTAUTH_SECRET: ci-nextauth-secret-not-used-anywhere-real-000000000000
@@ -118,6 +120,12 @@ jobs:
 
       - name: Seed
         run: npx ts-node prisma/seed.ts
+        working-directory: apps/api
+
+      # Two hospitals in one database, and everything one might do to the
+      # other. Needs a real Postgres: half of the isolation is triggers.
+      - name: Isolation between hospitals
+        run: npm run test:int
         working-directory: apps/api
 
       - name: Build API
@@ -198,6 +206,8 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://caresync:caresync@localhost:5432/caresync
+      # Named by the schema, so every prisma command needs it. No pooler here.
+      DIRECT_URL: postgresql://caresync:caresync@localhost:5432/caresync
       FIELD_ENCRYPTION_KEY: 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
       BACKUP_ENCRYPTION_KEY: ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100
       BACKUP_DIR: /tmp/caresync-backups

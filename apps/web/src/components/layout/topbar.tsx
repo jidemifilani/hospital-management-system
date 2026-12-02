@@ -1,11 +1,13 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useState } from "react";
 import type { Session } from "next-auth";
 import { signOut } from "next-auth/react";
 import {
-  LogOut, User, ChevronDown, Menu, Stethoscope,
+  LogOut, KeyRound, ChevronDown, Menu, Stethoscope, MessagesSquare,
   LayoutDashboard, Users, CalendarDays, UserCog, FlaskConical,
   Pill, CreditCard, Building2, CalendarRange, ShieldCheck, Settings,
   BedDouble, BarChart3, Search, ClipboardList, CalendarOff,
@@ -15,7 +17,8 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { NotificationBell } from "./notification-bell";
 import { ThemeToggle } from "./theme-toggle";
-import { CommandPalette } from "./command-palette";
+import { BranchSwitcher } from "./branch-switcher";
+import { MessagesButton } from "@/components/messages/messages-button";
 import { getInitials } from "@/lib/utils";
 import {
   DropdownMenu,
@@ -26,10 +29,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
+const ChangePasswordDialog = dynamic(() =>
+  import("./change-password-dialog").then((x) => x.ChangePasswordDialog),
+);
+
 const mobileNavItems = [
   { href: "/dashboard",    icon: LayoutDashboard, label: "Dashboard" },
   { href: "/patients",     icon: Users,           label: "Patients" },
   { href: "/appointments", icon: CalendarDays,    label: "Appointments" },
+  { href: "/messages",     icon: MessagesSquare,  label: "Messages" },
   { href: "/beds",         icon: BedDouble,       label: "Beds" },
   { href: "/staff",        icon: UserCog,         label: "Staff" },
   { href: "/departments",  icon: Building2,       label: "Departments" },
@@ -51,6 +59,7 @@ interface TopBarProps {
 export function TopBar({ session }: TopBarProps) {
   const initials = getInitials(session.user.name ?? session.user.email ?? "?");
   const pathname = usePathname();
+  const [changingPassword, setChangingPassword] = useState(false);
 
   return (
     <header className="flex h-16 items-center justify-between border-b bg-card px-4 lg:px-6">
@@ -58,7 +67,7 @@ export function TopBar({ session }: TopBarProps) {
         {/* Mobile hamburger */}
         <Sheet>
           <SheetTrigger asChild>
-            <Button variant="ghost" size="icon" className="lg:hidden">
+            <Button variant="ghost" size="icon" className="lg:hidden" aria-label="Menu">
               <Menu className="h-5 w-5" />
             </Button>
           </SheetTrigger>
@@ -89,7 +98,12 @@ export function TopBar({ session }: TopBarProps) {
             </nav>
           </SheetContent>
         </Sheet>
-        <span className="hidden text-sm text-muted-foreground sm:block">
+        <BranchSwitcher
+          organizationId={session.user.organizationId}
+          organizationName={session.user.organizationName}
+          branchCount={session.user.branchCount}
+        />
+        <span className="hidden text-sm text-muted-foreground xl:block">
           {new Date().toLocaleDateString("en-NG", {
             weekday: "long",
             year: "numeric",
@@ -115,6 +129,7 @@ export function TopBar({ session }: TopBarProps) {
           <kbd className="ml-2 rounded border bg-muted px-1 text-[10px]">⌘K</kbd>
         </Button>
         <ThemeToggle />
+        <MessagesButton staffId={session.user.staffId} />
         <NotificationBell />
 
         <DropdownMenu>
@@ -133,9 +148,9 @@ export function TopBar({ session }: TopBarProps) {
           <DropdownMenuContent align="end" className="w-48">
             <DropdownMenuLabel>My Account</DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem>
-              <User className="mr-2 h-4 w-4" />
-              Profile
+            <DropdownMenuItem onSelect={() => setChangingPassword(true)}>
+              <KeyRound className="mr-2 h-4 w-4" />
+              Change password
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -147,6 +162,7 @@ export function TopBar({ session }: TopBarProps) {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
       </div>
     </header>
   );

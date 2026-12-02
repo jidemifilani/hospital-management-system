@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
+import { PrimaryOrganizationService } from "../common/tenancy/primary-organization.service";
 
 // ── Defaults ──────────────────────────────────────────────────────────────────
 
@@ -112,12 +113,13 @@ export const DEFAULT_SITE_THEME = {
 
 @Injectable()
 export class SiteSettingsService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private primary: PrimaryOrganizationService,
+  ) {}
 
   async get() {
-    const org = await this.prisma.organization.findFirst({
-      select: { siteContent: true, siteTheme: true, name: true },
-    });
+    const org = await this.primary.get();
     return {
       content: (org?.siteContent as object) ?? DEFAULT_SITE_CONTENT,
       theme:   (org?.siteTheme   as object) ?? DEFAULT_SITE_THEME,

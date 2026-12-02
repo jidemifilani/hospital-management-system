@@ -18,6 +18,19 @@ export interface AuthUser {
   role: StaffRole;
   permissions: string[];
   staffId: string | null;
+  /** The branch this session is working in. */
+  organizationId: string;
+  organizationName: string;
+  /** How many branches this person could be working in instead. */
+  branchCount: number;
+}
+
+/** A branch somebody may work in, and what they are there. */
+export interface BranchSummary {
+  id: string;
+  name: string;
+  role: StaffRole;
+  isCurrent: boolean;
 }
 
 export interface AuthResponse extends TokenPair {

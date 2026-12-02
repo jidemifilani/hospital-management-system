@@ -6,6 +6,13 @@ import {
   decryptResult,
   encryptData,
 } from "../common/crypto/encrypted-fields";
+import { currentOrganizationId, runUnscoped } from "../common/tenancy/tenant-context";
+import {
+  assertCreatedHere,
+  confine,
+  CrossOrganizationError,
+  parentReferences,
+} from "../common/tenancy/tenant-scope";
 
 /** Actions whose result is one or more rows of `params.model`. */
 const RETURNS_ROWS = new Set([
@@ -43,7 +50,66 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     // rather than a failed deploy.
     this.encryptionKey = loadKey(process.env.FIELD_ENCRYPTION_KEY);
 
+    this.installTenancy();
     this.installFieldEncryption();
+  }
+
+  /**
+   * Confines every query to the hospital the request is signed in to.
+   *
+   * Here rather than in the services for the same reason as the encryption
+   * below: a service is something a call site can forget to go through. Around
+   * fifty lookups went by id alone, each of them harmless with one hospital in
+   * the database and a leak with two.
+   *
+   * Nothing is confined outside a request — scheduled jobs and startup have no
+   * hospital to be confined to. See tenant-context.ts.
+   */
+  private installTenancy() {
+    this.$use(async (params, next) => {
+      const organizationId = currentOrganizationId();
+
+      if (organizationId && params.model) {
+        const args = (params.args ?? {}) as Record<string, unknown>;
+
+        assertCreatedHere(params.model, params.action, args, organizationId);
+        for (const parent of parentReferences(params.model, params.action, args, organizationId)) {
+          await this.assertNotElsewhere(parent.model, parent.id, parent.scope);
+        }
+        params.args = confine(params.model, params.action, args, organizationId);
+      }
+
+      try {
+        return await next(params);
+      } catch (error) {
+        // The database refused a row pointing into another hospital. Reported
+        // the way any unknown id is, rather than as a server fault.
+        const refused = error instanceof Error && /tenant_guard:[^\r\n]*/.exec(error.message);
+        if (refused) {
+          this.logger.warn(refused[0]);
+          throw new CrossOrganizationError(params.model ?? "Record");
+        }
+        throw error;
+      }
+    });
+  }
+
+  /**
+   * Refuses a parent that exists in another hospital.
+   *
+   * One that does not exist at all is let through: it may have been created a
+   * moment ago in a transaction this lookup cannot see into, and if it was not
+   * the foreign key says so.
+   */
+  private async assertNotElsewhere(model: string, id: string, scope: object) {
+    const delegate = (this as unknown as Record<string, { findFirst(args: object): Promise<unknown> }>)[
+      model.charAt(0).toLowerCase() + model.slice(1)
+    ]!;
+
+    const elsewhere = await runUnscoped("is this parent in another hospital?", () =>
+      delegate.findFirst({ where: { id, NOT: scope }, select: { id: true } }),
+    );
+    if (elsewhere) throw new CrossOrganizationError(model);
   }
 
   /**

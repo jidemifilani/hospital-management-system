@@ -30,6 +30,7 @@ export class ChartSeeder {
           name: seed.name,
           type: seed.type,
           isPostable: seed.isPostable ?? true,
+          isIntercompany: seed.isIntercompany ?? false,
           parentId: seed.parent ? (ids.get(seed.parent) ?? null) : null,
           organizationId,
         },

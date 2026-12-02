@@ -63,7 +63,13 @@ export class AuditService {
           user: {
             select: {
               email: true,
-              staff: { select: { firstName: true, lastName: true } },
+              // The record they hold in this branch, so the trail names
+              // them the way the branch knows them.
+              staff: {
+                where: { organizationId },
+                select: { firstName: true, lastName: true },
+                take: 1,
+              },
             },
           },
         },
@@ -71,6 +77,11 @@ export class AuditService {
       this.prisma.auditLog.count({ where }),
     ]);
 
-    return { data: items, total, page, limit, pages: Math.ceil(total / limit) };
+    const data = items.map(({ user, ...row }) => ({
+      ...row,
+      user: user && { email: user.email, staff: user.staff[0] ?? null },
+    }));
+
+    return { data, total, page, limit, pages: Math.ceil(total / limit) };
   }
 }

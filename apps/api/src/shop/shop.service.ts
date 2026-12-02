@@ -2,6 +2,7 @@ import { Injectable, BadRequestException, NotFoundException } from "@nestjs/comm
 import { ConfigService } from "@nestjs/config";
 import { PrismaService } from "../prisma/prisma.service";
 import { PaystackService } from "../billing/paystack.service";
+import { PrimaryOrganizationService } from "../common/tenancy/primary-organization.service";
 import { Decimal } from "@prisma/client/runtime/library";
 
 interface CartItem {
@@ -22,7 +23,19 @@ export class ShopService {
     private readonly prisma: PrismaService,
     private readonly paystack: PaystackService,
     private readonly config: ConfigService,
+    private readonly primary: PrimaryOrganizationService,
   ) {}
+
+  /**
+   * What the public website shows.
+   *
+   * The hospital used to come from an `orgId` in the address, and leaving it
+   * out meant no filter at all — every hospital's stock and prices, to anyone.
+   */
+  async getPublicCatalog() {
+    const primary = await this.primary.get();
+    return primary ? this.getCatalog(primary.id) : [];
+  }
 
   async getCatalog(organizationId: string) {
     return this.prisma.inventoryItem.findMany({

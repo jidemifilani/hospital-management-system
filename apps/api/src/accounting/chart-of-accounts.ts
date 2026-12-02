@@ -7,11 +7,13 @@ export const ACCOUNTS = {
   AR_PATIENTS: "1210",
   AR_NHIS: "1220",
   AR_HMO: "1230",
+  DUE_FROM_GROUP: "1240",
   INVENTORY_DRUGS: "1310",
   INVENTORY_CONSUMABLES: "1320",
   FIXED_ASSETS: "1400",
   ACCUM_DEPRECIATION: "1450",
   AP_SUPPLIERS: "2010",
+  DUE_TO_GROUP: "2020",
   SALARIES_PAYABLE: "2110",
   TAX_PAYABLE: "2120",
   SHARE_CAPITAL: "3010",
@@ -23,9 +25,11 @@ export const ACCOUNTS = {
   REV_SURGERY: "4050",
   REV_ADMISSION: "4060",
   REV_PHARMACY: "4070",
+  REV_GROUP: "4080",
   REV_OTHER: "4090",
   COGS_DRUGS: "5010",
   COGS_CONSUMABLES: "5020",
+  EXP_GROUP: "5030",
   EXP_SALARIES: "6010",
   EXP_UTILITIES: "6020",
   EXP_RENT: "6030",
@@ -41,7 +45,17 @@ interface Seed {
   type: AccountType;
   isPostable?: boolean;
   parent?: string;
+  /** Balances with other branches. Consolidation removes everything on these. */
+  isIntercompany?: boolean;
 }
+
+/** The four accounts a branch needs before it can deal with another one. */
+export const INTERCOMPANY_ACCOUNT_CODES = [
+  ACCOUNTS.DUE_FROM_GROUP,
+  ACCOUNTS.DUE_TO_GROUP,
+  ACCOUNTS.REV_GROUP,
+  ACCOUNTS.EXP_GROUP,
+] as const;
 
 /**
  * A default chart for a Nigerian private hospital. Group headers are not
@@ -55,6 +69,7 @@ export const DEFAULT_CHART: Seed[] = [
   { code: "1210", name: "Accounts Receivable — Patients", type: "ASSET", parent: "1200" },
   { code: "1220", name: "Accounts Receivable — NHIS", type: "ASSET", parent: "1200" },
   { code: "1230", name: "Accounts Receivable — HMO", type: "ASSET", parent: "1200" },
+  { code: "1240", name: "Due from Group Branches", type: "ASSET", parent: "1200", isIntercompany: true },
   { code: "1300", name: "Inventory", type: "ASSET", isPostable: false, parent: "1000" },
   { code: "1310", name: "Inventory — Drugs", type: "ASSET", parent: "1300" },
   { code: "1320", name: "Inventory — Consumables", type: "ASSET", parent: "1300" },
@@ -65,6 +80,7 @@ export const DEFAULT_CHART: Seed[] = [
 
   { code: "2000", name: "Liabilities", type: "LIABILITY", isPostable: false },
   { code: "2010", name: "Accounts Payable — Suppliers", type: "LIABILITY", parent: "2000" },
+  { code: "2020", name: "Due to Group Branches", type: "LIABILITY", parent: "2000", isIntercompany: true },
   { code: "2110", name: "Salaries Payable", type: "LIABILITY", parent: "2000" },
   { code: "2120", name: "Tax Payable", type: "LIABILITY", parent: "2000" },
 
@@ -80,11 +96,13 @@ export const DEFAULT_CHART: Seed[] = [
   { code: "4050", name: "Surgery Revenue", type: "INCOME", parent: "4000" },
   { code: "4060", name: "Admission & Bed Revenue", type: "INCOME", parent: "4000" },
   { code: "4070", name: "Pharmacy Revenue", type: "INCOME", parent: "4000" },
+  { code: "4080", name: "Charges to Group Branches", type: "INCOME", parent: "4000", isIntercompany: true },
   { code: "4090", name: "Other Revenue", type: "INCOME", parent: "4000" },
 
   { code: "5000", name: "Cost of Sales", type: "EXPENSE", isPostable: false },
   { code: "5010", name: "Cost of Drugs Dispensed", type: "EXPENSE", parent: "5000" },
   { code: "5020", name: "Cost of Consumables Used", type: "EXPENSE", parent: "5000" },
+  { code: "5030", name: "Charges from Group Branches", type: "EXPENSE", parent: "5000", isIntercompany: true },
 
   { code: "6000", name: "Operating Expenses", type: "EXPENSE", isPostable: false },
   { code: "6010", name: "Salaries & Wages", type: "EXPENSE", parent: "6000" },

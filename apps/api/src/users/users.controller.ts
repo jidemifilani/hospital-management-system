@@ -29,8 +29,7 @@ export class UsersController {
   @Post()
   @RequirePermissions(PERMISSIONS.ADMIN_USERS)
   create(@Body() dto: CreateUserDto, @CurrentUser() user: JwtPayload) {
-    dto.organizationId = dto.organizationId || user.organizationId!;
-    return this.usersService.create(dto, user.sub);
+    return this.usersService.create(dto, user.organizationId, user.role);
   }
 
   @Get()
@@ -57,7 +56,7 @@ export class UsersController {
     @Body() dto: UpdateUserDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.usersService.update(id, dto, user.organizationId!);
+    return this.usersService.update(id, dto, user.organizationId!, user.role);
   }
 
   @Patch(":id/status")
@@ -67,7 +66,7 @@ export class UsersController {
     @Body() dto: UpdateUserStatusDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.usersService.updateStatus(id, dto.status, user.organizationId!);
+    return this.usersService.updateStatus(id, dto.status, user.organizationId!, user.role);
   }
 
   @Post(":id/reset-password")
@@ -77,7 +76,13 @@ export class UsersController {
     @Body("newPassword") newPassword: string,
     @CurrentUser() user: JwtPayload,
   ) {
-    await this.usersService.resetPassword(id, newPassword, user.organizationId!, user.sub);
+    await this.usersService.resetPassword(
+      id,
+      newPassword,
+      user.organizationId!,
+      user.sub,
+      user.role,
+    );
     return { message: "Password reset successfully" };
   }
 }

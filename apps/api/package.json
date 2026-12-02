@@ -11,12 +11,14 @@
     "start": "node dist/main",
     "lint": "eslint \"{src,test}/**/*.ts\"",
     "test": "jest",
+    "test:int": "jest --config ./test/jest-int.config.js --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:seed": "ts-node prisma/seed.ts",
     "db:studio": "prisma studio",
     "audit:partitions": "ts-node prisma/audit-partitions.ts",
+    "tenancy:sql": "ts-node prisma/tenancy-sql.ts",
     "lint:fix": "eslint \"{src,test}/**/*.ts\" --fix"
   },
   "dependencies": {

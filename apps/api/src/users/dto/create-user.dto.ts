@@ -12,6 +12,11 @@ export class CreateUserDto {
   @IsEnum(StaffRole)
   role: StaffRole;
 
+  /**
+   * Accepted because the staff form still sends it, and ignored. An account is
+   * created in the hospital the administrator is signed in to; see
+   * UsersService.create.
+   */
   @IsString()
   @IsOptional()
   organizationId?: string;

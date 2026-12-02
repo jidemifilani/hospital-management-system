@@ -2,6 +2,7 @@ import "reflect-metadata";
 import { NestFactory } from "@nestjs/core";
 import { ValidationPipe, VersioningType, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import type { NestExpressApplication } from "@nestjs/platform-express";
 import { SwaggerModule, DocumentBuilder } from "@nestjs/swagger";
 import helmet from "helmet";
 import compression from "compression";
@@ -10,7 +11,7 @@ import { AppModule } from "./app.module";
 import { LoggingInterceptor } from "./common/interceptors/logging.interceptor";
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: ["error", "warn", "log", "verbose"],
     rawBody: true,
   });
@@ -25,6 +26,15 @@ async function bootstrap() {
   const port = Number(process.env.PORT) || config.get<number>("API_PORT", 4000);
   const corsOrigins = config.get<string>("CORS_ORIGINS", "http://localhost:3000").split(",");
 
+  // How many proxies stand between the internet and this process.
+  //
+  // Rate limits and the audit trail both record the caller's address. Behind a
+  // proxy that address is the proxy's unless Express is told to look past it,
+  // and told to look past too many it believes whatever the caller wrote in
+  // X-Forwarded-For. So it is a number, it defaults to none, and
+  // GET /api/v1/health/whoami shows what this process makes of it.
+  app.set("trust proxy", Number(config.get("TRUST_PROXY_HOPS", 0)) || 0);
+
   // Security
   app.use(helmet());
   app.use(compression());
@@ -35,7 +45,7 @@ async function bootstrap() {
     origin: corsOrigins,
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowedHeaders: ["Content-Type", "Authorization"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Branch"],
   });
 
   // Global prefix + versioning

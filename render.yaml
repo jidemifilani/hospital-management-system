@@ -59,14 +59,23 @@ services:
 
       - key: JWT_ACCESS_SECRET
         sync: false
-      - key: JWT_REFRESH_SECRET
-        sync: false
 
       # The public addresses. CORS_ORIGINS left wrong refuses the web app;
       # WEB_URL left wrong returns a patient to localhost after they pay.
       - key: WEB_URL
         sync: false
       - key: CORS_ORIGINS
+        sync: false
+
+      # How many proxies Render puts in front of this. Rate limits and the
+      # audit trail both depend on it. Check it after the first deploy with
+      # GET /api/v1/health/whoami, which should answer with your own address.
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+
+      # Which hospital the public website shows. Only matters once a group has
+      # more than one branch; until then leave it empty.
+      - key: PRIMARY_ORG_SLUG
         sync: false
 
       # Documents must not go to the container filesystem: Render replaces it

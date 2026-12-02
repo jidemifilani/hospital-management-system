@@ -12,6 +12,16 @@ import {
 } from "lucide-react";
 import { format } from "date-fns";
 import { api } from "@/lib/api-client";
+import { apiErrorMessage } from "@/lib/api-error";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -39,6 +49,8 @@ interface User {
   status: "ACTIVE" | "INACTIVE" | "SUSPENDED";
   mfaEnabled: boolean;
   createdAt: string;
+  /** False for somebody whose account belongs to another branch. */
+  isHome: boolean;
   staff: { firstName: string; lastName: string; employeeId: string } | null;
 }
 
@@ -59,12 +71,18 @@ export function UsersTable() {
       api.get("/users", { params: { search, limit: 50 } }).then((r) => r.data),
   });
 
+  const [resetting, setResetting] = useState<User | null>(null);
+
+  const refused = (e: unknown) =>
+    toast({ title: apiErrorMessage(e, "That could not be done"), variant: "destructive" });
+
   const suspend = useMutation({
     mutationFn: (id: string) => api.patch(`/users/${id}/status`, { status: "SUSPENDED" }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["users"] });
       toast({ title: "User suspended" });
     },
+    onError: refused,
   });
 
   const activate = useMutation({
@@ -73,11 +91,7 @@ export function UsersTable() {
       qc.invalidateQueries({ queryKey: ["users"] });
       toast({ title: "User activated" });
     },
-  });
-
-  const resetPwd = useMutation({
-    mutationFn: (id: string) => api.post(`/users/${id}/reset-password`),
-    onSuccess: () => toast({ title: "Password reset email sent" }),
+    onError: refused,
   });
 
   const users = data?.data ?? [];
@@ -145,6 +159,9 @@ export function UsersTable() {
                         {user.staff.employeeId}
                       </div>
                     )}
+                    {!user.isHome && (
+                      <Badge variant="secondary" className="mt-1">From another branch</Badge>
+                    )}
                   </TableCell>
                   <TableCell className="text-sm">{user.email}</TableCell>
                   <TableCell>
@@ -170,20 +187,23 @@ export function UsersTable() {
                   <TableCell>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-8 w-8">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-11 w-11"
+                          disabled={!user.isHome}
+                          aria-label={
+                            user.isHome
+                              ? `Actions for ${user.email}`
+                              : `${user.email} belongs to another branch and is managed there`
+                          }
+                        >
                           <MoreHorizontal className="h-4 w-4" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem
-                          onClick={() => resetPwd.mutate(user.id)}
-                          disabled={resetPwd.isPending}
-                        >
-                          {resetPwd.isPending ? (
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                          ) : (
-                            <KeyRound className="mr-2 h-4 w-4" />
-                          )}
+                        <DropdownMenuItem onClick={() => setResetting(user)}>
+                          <KeyRound className="mr-2 h-4 w-4" />
                           Reset Password
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
@@ -214,6 +234,79 @@ export function UsersTable() {
           </TableBody>
         </Table>
       </div>
+      {resetting && <ResetPasswordDialog user={resetting} onClose={() => setResetting(null)} />}
     </div>
+  );
+}
+
+/**
+ * Sets a password for somebody who has lost theirs.
+ *
+ * The button used to say it had sent an email. Nothing sends one: it called
+ * the API with no password, which could only ever fail, so a forgotten
+ * password could not be put right from the screen at all.
+ */
+function ResetPasswordDialog({ user, onClose }: { user: User; onClose: () => void }) {
+  const { toast } = useToast();
+  const [password, setPassword] = useState("");
+  const reset = useMutation({
+    mutationFn: () => api.post(`/users/${user.id}/reset-password`, { newPassword: password }),
+    onSuccess: () => {
+      toast({
+        title: "Password reset",
+        description: "Give it to them in person. They can change it from the menu under their name.",
+      });
+      onClose();
+    },
+  });
+  const ready = password.length >= 8 && !reset.isPending;
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Reset password</DialogTitle>
+          <DialogDescription>
+            For {user.email}. They will be signed out everywhere and need this to sign in again.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (ready) reset.mutate();
+          }}
+        >
+          <div className="space-y-1">
+            <Label htmlFor="reset-password">Temporary password</Label>
+            <Input
+              id="reset-password"
+              autoComplete="off"
+              maxLength={72}
+              aria-describedby="reset-password-hint"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <p id="reset-password-hint" className="text-sm text-muted-foreground">
+              At least 8 characters.
+            </p>
+          </div>
+          {reset.isError && (
+            <p role="alert" className="rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">
+              {apiErrorMessage(reset.error, "The password could not be reset. Please try again.")}
+            </p>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!ready}>
+              {reset.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden />}
+              Reset password
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -74,8 +74,11 @@ import { BudgetModule } from "./budget/budget.module";
 import { RfqModule } from "./rfq/rfq.module";
 import { ReportBuilderModule } from "./report-builder/report-builder.module";
 import { SchedulingModule } from "./common/scheduling/scheduling.module";
+import { GroupModule } from "./group/group.module";
+import { MessagingModule } from "./messaging/messaging.module";
 import { APP_INTERCEPTOR, APP_GUARD } from "@nestjs/core";
 import { AuditInterceptor } from "./common/interceptors/audit.interceptor";
+import { TenantInterceptor } from "./common/tenancy/tenant.interceptor";
 import { GlobalThrottlerGuard } from "./common/guards/global-throttler.guard";
 
 @Module({
@@ -179,8 +182,13 @@ import { GlobalThrottlerGuard } from "./common/guards/global-throttler.guard";
     RfqModule,
     ReportBuilderModule,
     SchedulingModule,
+    GroupModule,
+    MessagingModule,
   ],
   providers: [
+    // First, so everything after it — the audit write included — happens
+    // inside the hospital the request is signed in to.
+    { provide: APP_INTERCEPTOR, useClass: TenantInterceptor },
     { provide: APP_INTERCEPTOR, useClass: AuditInterceptor },
     // ThrottlerModule was imported but its guard was never registered, so the
     // configured limits did nothing at all: 30 failed logins in a row were

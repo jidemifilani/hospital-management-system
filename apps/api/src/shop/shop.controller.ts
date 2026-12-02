@@ -26,10 +26,22 @@ class PlaceOrderDto {
 export class ShopController {
   constructor(private readonly shop: ShopService) {}
 
-  /** Public catalog — no auth required; org resolved from query param */
+  /** The public catalogue of the hospital the website belongs to. */
   @Get("catalog")
-  getCatalog(@Query("orgId") orgId: string) {
-    return this.shop.getCatalog(orgId);
+  getCatalog() {
+    return this.shop.getPublicCatalog();
+  }
+
+  /**
+   * A signed-in patient's own hospital's catalogue.
+   *
+   * Separate from the public one because in a group they differ, and an order
+   * can only be filled by the hospital the patient belongs to.
+   */
+  @Get("my-catalog")
+  @UseGuards(PatientAuthGuard)
+  getMyCatalog(@CurrentUser() user: JwtPayload) {
+    return this.shop.getCatalog(user.organizationId!);
   }
 
   @Post("orders")

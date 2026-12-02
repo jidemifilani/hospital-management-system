@@ -179,6 +179,13 @@ export const PERMISSIONS = {
   // Accounting (general ledger)
   ACCOUNTING_READ: "accounting:read",
   ACCOUNTING_MANAGE: "accounting:manage",
+  // Internal messaging
+  MESSAGES_READ: "messages:read",
+  MESSAGES_SEND: "messages:send",
+  // Hospital group (several branches). Holding these is not enough by itself:
+  // the group must also have admitted the person. See GroupAccessGuard.
+  GROUP_READ: "group:read",
+  GROUP_MANAGE: "group:manage",
   // Documents
   DOCUMENTS_READ: "documents:read",
   DOCUMENTS_MANAGE: "documents:manage",
@@ -199,9 +206,23 @@ export const PERMISSIONS = {
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
 
+/**
+ * What every member of staff may do, whatever their job.
+ *
+ * Messaging is here rather than in eleven lists because it is only useful if
+ * everybody is reachable: a nurse who can write to the pharmacy, and a
+ * pharmacist who cannot read it, is worse than no messaging at all.
+ */
+export const EVERYONE: readonly string[] = [PERMISSIONS.MESSAGES_READ, PERMISSIONS.MESSAGES_SEND];
+
+const withEveryone = (roles: Record<string, string[]>): Record<string, string[]> =>
+  Object.fromEntries(
+    Object.entries(roles).map(([role, held]) => [role, [...new Set([...held, ...EVERYONE])]]),
+  );
+
 /** Permissions granted by each staff role. Deterministic, so it is derived
  *  at request time rather than embedded in the access token. */
-export const ROLE_PERMISSIONS: Record<string, string[]> = {
+export const ROLE_PERMISSIONS: Record<string, string[]> = withEveryone({
   SUPER_ADMIN: Object.values(PERMISSIONS),
   HOSPITAL_ADMIN: Object.values(PERMISSIONS),
   DOCTOR: [
@@ -453,7 +474,7 @@ export const ROLE_PERMISSIONS: Record<string, string[]> = {
     PERMISSIONS.SETTINGS_READ,
     PERMISSIONS.DASHBOARD_VIEW,
   ],
-};
+});
 
 /**
  * Roles that are not subject to permission checks.

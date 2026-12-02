@@ -14,12 +14,15 @@ class ApiCallError extends Error {
   }
 }
 
-async function serverPost<T>(path: string, body: unknown): Promise<T> {
+async function serverPost<T>(path: string, body: unknown, accessToken?: string): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        ...(accessToken && { Authorization: `Bearer ${accessToken}` }),
+      },
       body: JSON.stringify(body),
     });
   } catch {
@@ -27,6 +30,8 @@ async function serverPost<T>(path: string, body: unknown): Promise<T> {
     // a credentials problem and must not be reported as one.
     throw new ApiCallError("Unreachable", 0);
   }
+
+  if (res.status === 204) return null as T;
 
   // An error page or an empty body is not JSON; treat that as a server fault
   // rather than letting the parse failure masquerade as a rejected login.
@@ -48,9 +53,18 @@ declare module "next-auth" {
       name: string;
       role: string;
       accessToken: string;
+      /** Null for an account with no staff record in this branch. */
+      staffId: string | null;
+      /** The branch this session is working in. */
+      organizationId: string;
+      organizationName: string;
+      /** How many branches this person could be working in. */
+      branchCount: number;
     };
     /** Set when the access token could not be refreshed; sign in again. */
     error?: string;
+    /** "changed", or why not, straight after asking to change a password. */
+    passwordResult?: string;
   }
   interface User {
     id: string;
@@ -59,6 +73,10 @@ declare module "next-auth" {
     role: string;
     accessToken: string;
     refreshToken: string;
+    staffId: string | null;
+    organizationId: string;
+    organizationName: string;
+    branchCount: number;
   }
 }
 
@@ -66,11 +84,106 @@ declare module "next-auth/jwt" {
   interface JWT {
     id: string;
     role: string;
+    staffId: string | null;
+    organizationId: string;
+    organizationName: string;
+    branchCount: number;
     accessToken: string;
     refreshToken: string;
     accessTokenExpires: number;
     error?: string;
+    passwordResult?: string;
   }
+}
+
+type Tokens = { user: User; accessToken: string; refreshToken: string };
+
+/** Takes everything that depends on which branch it is from one answer. */
+function applySession(token: JWT, { user, accessToken, refreshToken }: Tokens) {
+  token.name = user.name;
+  token.role = user.role;
+  token.staffId = user.staffId;
+  token.organizationId = user.organizationId;
+  token.organizationName = user.organizationName;
+  token.branchCount = user.branchCount;
+  token.accessToken = accessToken;
+  token.refreshToken = refreshToken;
+  token.accessTokenExpires = Date.now() + ACCESS_TOKEN_MS;
+}
+
+/**
+ * Half a minute short of the API's fifteen minutes.
+ *
+ * Counted from when this server hears back, which is later than when the API
+ * signed it. Without the margin there is a moment at the end of every token
+ * when this side still believes in it and the API does not.
+ */
+const ACCESS_TOKEN_MS = 15 * 60 * 1000 - 30_000;
+
+async function refreshed(token: JWT): Promise<JWT> {
+  try {
+    const data = await serverPost<Tokens>("/auth/refresh", { refreshToken: token.refreshToken });
+    // All of it, not just the tokens: a role changed by an administrator would
+    // otherwise stay in the menu until the person signed in again.
+    applySession(token, data);
+    delete token.error;
+    return token;
+  } catch (err: unknown) {
+    // Only a refusal ends the session. The API restarting for a deploy is not
+    // a reason to throw everybody out; the next request tries again.
+    const status = err instanceof ApiCallError ? err.status : 0;
+    if (status !== 401 && status !== 403) return token;
+    return { ...token, error: "RefreshAccessTokenError" };
+  }
+}
+
+/**
+ * Moves the session to another branch.
+ *
+ * On the server, because the refresh token never reaches the browser and the
+ * new tokens have to replace the old ones in the same cookie.
+ */
+async function switched(token: JWT, organizationId: string): Promise<JWT> {
+  try {
+    const data = await serverPost<Tokens>(
+      "/auth/switch-branch",
+      { organizationId, refreshToken: token.refreshToken },
+      token.accessToken,
+    );
+    applySession(token, data);
+  } catch {
+    // Left where they were. The switcher compares the branch it gets back with
+    // the one it asked for, and says so if they differ.
+  }
+  return token;
+}
+
+/**
+ * Changes somebody's own password.
+ *
+ * Here for the same reason: the API ends every other session, so it has to be
+ * told which one is asking. What arrives is whatever the browser sent, so the
+ * two fields are picked out rather than passed on.
+ */
+async function passwordChanged(token: JWT, input: unknown): Promise<JWT> {
+  const { currentPassword, newPassword } = (input ?? {}) as Record<string, unknown>;
+  try {
+    await serverPost<null>(
+      "/auth/change-password",
+      { currentPassword, newPassword, refreshToken: token.refreshToken },
+      token.accessToken,
+    );
+    token.passwordResult = "changed";
+  } catch (err: unknown) {
+    const status = err instanceof ApiCallError ? err.status : 0;
+    token.passwordResult =
+      status === 400
+        ? (err as ApiCallError).message
+        : status === 429
+          ? "Too many attempts. Wait a few minutes and try again."
+          : "Your password could not be changed. Please try again.";
+  }
+  return token;
 }
 
 export const authOptions: NextAuthOptions = {
@@ -85,11 +198,7 @@ export const authOptions: NextAuthOptions = {
       async authorize(credentials) {
         if (!credentials?.email || !credentials.password) return null;
         try {
-          const data = await serverPost<{
-            user: User;
-            accessToken: string;
-            refreshToken: string;
-          }>("/auth/login", {
+          const data = await serverPost<Tokens>("/auth/login", {
             email: credentials.email,
             password: credentials.password,
             ...(credentials.totpCode?.length === 6 ? { totpCode: credentials.totpCode } : {}),
@@ -117,31 +226,19 @@ export const authOptions: NextAuthOptions = {
   ],
 
   callbacks: {
-    async jwt({ token, user }) {
+    async jwt({ token, user, trigger, session }) {
       if (user) {
         token.id = user.id;
-        token.role = user.role;
-        token.accessToken = user.accessToken;
-        token.refreshToken = user.refreshToken;
-        token.accessTokenExpires = Date.now() + 15 * 60 * 1000;
+        applySession(token, { user, accessToken: user.accessToken, refreshToken: user.refreshToken });
       }
 
-      if (Date.now() < token.accessTokenExpires) return token;
+      // Before anything else: whatever was asked for needs a token that works.
+      if (Date.now() >= token.accessTokenExpires) token = await refreshed(token);
+      delete token.passwordResult;
+      if (token.error || trigger !== "update") return token;
 
-      // Access token expired — refresh it
-      try {
-        const data = await serverPost<{ accessToken: string; refreshToken: string }>(
-          "/auth/refresh",
-          { refreshToken: token.refreshToken },
-        );
-        token.accessToken = data.accessToken;
-        token.refreshToken = data.refreshToken;
-        token.accessTokenExpires = Date.now() + 15 * 60 * 1000;
-      } catch {
-        // Refresh failed — force re-login
-        return { ...token, error: "RefreshAccessTokenError" };
-      }
-
+      if (typeof session?.switchTo === "string") return switched(token, session.switchTo);
+      if (session?.changePassword) return passwordChanged(token, session.changePassword);
       return token;
     },
 
@@ -155,7 +252,13 @@ export const authOptions: NextAuthOptions = {
       }
       session.user.id = token.id;
       session.user.role = token.role;
+      session.user.name = token.name ?? session.user.name;
       session.user.accessToken = token.accessToken;
+      session.user.staffId = token.staffId ?? null;
+      session.user.organizationId = token.organizationId;
+      session.user.organizationName = token.organizationName;
+      session.user.branchCount = token.branchCount ?? 1;
+      session.passwordResult = token.passwordResult;
       return session;
     },
   },

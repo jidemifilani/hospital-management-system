@@ -21,20 +21,11 @@ COPY --from=pruner /app/out/full/ .
 COPY --from=pruner /app/out/package-lock.json ./package-lock.json
 COPY tsconfig.base.json ./
 
-# npm must not build the @hms/* packages; turbo must.
-#
-# npm runs each workspace's prepare script during install and does not order
-# them by dependency: @hms/utils compiles against @hms/types and was built
-# first, failing on TS2307. --ignore-scripts does not help, because npm
-# treats a workspace's prepare as building a local dependency rather than as
-# a lifecycle script, and runs it anyway.
-#
-# So the prepare scripts are dropped from the manifests here, and the next
-# stage builds the packages with turbo, which does order them --
-# dependsOn: ["^build"] is exactly that. Scripts stay enabled for everything
-# else, so native modules such as bcrypt still compile.
-RUN node -e 'const fs = require("fs"); for (const d of fs.readdirSync("packages")) { const f = "packages/" + d + "/package.json"; const j = JSON.parse(fs.readFileSync(f, "utf8")); if (j.scripts) delete j.scripts.prepare; fs.writeFileSync(f, JSON.stringify(j, null, 2)); }'
-
+# The root prepare script builds the @hms/* packages with turbo, which orders
+# them. They used to have a prepare script each, and npm runs those in whatever
+# order it likes: @hms/utils compiles against @hms/types and was built first.
+# This file worked round that by deleting the scripts, and nothing else did, so
+# every install outside a container -- CI, Vercel, a new laptop -- failed.
 RUN npm ci
 
 FROM installer AS builder
