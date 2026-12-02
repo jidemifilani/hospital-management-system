@@ -184,6 +184,19 @@ model Organization {
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
 
+  /// The hospital group this branch belongs to. Null for a hospital that
+  /// stands alone, which is every deployment until somebody sets a group up.
+  groupId String?
+  group   OrganizationGroup? @relation(fields: [groupId], references: [id])
+
+  memberships             OrganizationMembership[]
+  intercompanySent        IntercompanyTransaction[] @relation("IntercompanyFrom")
+  intercompanyReceived    IntercompanyTransaction[] @relation("IntercompanyTo")
+  conversations           Conversation[]
+  conversationMembers     ConversationMember[]
+  messages                Message[]
+  messageAcknowledgements MessageAcknowledgement[]
+
   users         User[]
   staff         Staff[]
   patients      Patient[]
@@ -277,6 +290,7 @@ model Organization {
   depreciationEntries DepreciationEntry[]
   reportDefinitions   ReportDefinition[]
 
+  @@index([groupId])
   @@map("organizations")
 }
 
@@ -299,7 +313,14 @@ model User {
   deletedAt      DateTime?
 
   organization  Organization   @relation(fields: [organizationId], references: [id])
-  staff         Staff?
+  /// One staff record per branch the person works in. Everything clinical and
+  /// financial points at a staff record, and a staff record belongs to one
+  /// branch, so somebody working in two needs two.
+  staff         Staff[]
+  memberships   OrganizationMembership[]
+  groupRoles    GroupMember[]
+  intercompanyCreated IntercompanyTransaction[] @relation("IntercompanyCreatedBy")
+  intercompanyDecided IntercompanyTransaction[] @relation("IntercompanyDecidedBy")
   refreshTokens RefreshToken[]
   auditLogs     AuditLog[]
 
@@ -314,6 +335,14 @@ model RefreshToken {
   userId    String
   expiresAt DateTime
   isRevoked Boolean  @default(false)
+  /// When this token was exchanged for a new one. Not the same thing as
+  /// revoked: a rotated token is still honoured for a few seconds, because two
+  /// requests that both find the access token expired both present it.
+  rotatedAt DateTime?
+  /// The branch this session is working in, so a refresh stays in it.
+  /// Deliberately not named organizationId: a refresh token belongs to a
+  /// person, not to a branch, and is not tenant data.
+  activeOrganizationId String?
   createdAt DateTime @default(now())
   userAgent String?
   ipAddress String?
@@ -361,7 +390,7 @@ model Department {
 model Staff {
   id             String    @id @default(cuid())
   employeeId     String    @unique
-  userId         String    @unique
+  userId         String
   firstName      String
   lastName       String
   phone          String
@@ -449,7 +478,12 @@ model Staff {
   posSales                 PosSale[]         @relation("PosSoldBy")
   reconciledBankLines      BankStatementLine[] @relation("BankLineReconciledBy")
   goodsReceiptsReceived    GoodsReceiptNote[]  @relation("GRNReceivedBy")
+  conversationsCreated     Conversation[]      @relation("ConversationCreatedBy")
+  conversationMemberships  ConversationMember[]
+  messagesSent             Message[]           @relation("MessageSender")
+  messageAcknowledgements  MessageAcknowledgement[]
 
+  @@unique([userId, organizationId])
   @@index([departmentId])
   @@index([organizationId])
   @@map("staff")
@@ -490,6 +524,7 @@ model Patient {
   organization  Organization   @relation(fields: [organizationId], references: [id])
   appointments  Appointment[]
   consents      Consent[]
+  conversations Conversation[]
   vitalSigns    VitalSigns[]
   clinicalNotes ClinicalNote[]
   diagnoses     Diagnosis[]
@@ -3342,6 +3377,7 @@ enum JournalSource {
   HMO_CLAIM
   HMO_SHORTFALL
   HMO_REMITTANCE
+  INTERCOMPANY
 }
 
 /// Chart of accounts. Self-referencing so groups can nest.
@@ -3353,6 +3389,11 @@ model Account {
   parentId       String?
   description    String?
   isActive       Boolean     @default(true)
+  /// Holds balances with other branches of the group. Only intercompany
+  /// postings may touch it: consolidation eliminates everything on these
+  /// accounts, so a manual entry here would remove real money from the
+  /// group's books.
+  isIntercompany Boolean     @default(false)
   /// Postings are only allowed on leaf accounts, never on a group.
   isPostable     Boolean     @default(true)
   organizationId String
@@ -4478,4 +4519,224 @@ model ExchangeRate {
   @@unique([currencyCode, effectiveDate, organizationId])
   @@index([organizationId, currencyCode, effectiveDate])
   @@map("exchange_rates")
+}
+
+// ─── Hospital groups ──────────────────────────────────────────────────────────
+
+enum GroupRole {
+  /// Runs the group: branches, who works in them, who may see group reports.
+  GROUP_ADMIN
+  /// Reads consolidated statements and works the intercompany ledger.
+  GROUP_FINANCE
+}
+
+enum IntercompanyKind {
+  /// One branch did work for another: lab tests, a theatre session, staff time.
+  CHARGE
+  /// One branch sent another money it is expected to give back.
+  FUNDS_TRANSFER
+  /// One branch paid off what it owed another.
+  SETTLEMENT
+}
+
+enum IntercompanyStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+  REVERSED
+}
+
+/// Several hospitals owned together. Each stays its own organisation with its
+/// own patients, staff and books; the group is what consolidates them.
+model OrganizationGroup {
+  id                    String   @id @default(cuid())
+  name                  String
+  slug                  String   @unique
+  reportingCurrencyCode String   @default("NGN")
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  organizations Organization[]
+  members       GroupMember[]
+  intercompany  IntercompanyTransaction[]
+
+  @@map("organization_groups")
+}
+
+/// Who may act at group level. Separate from any branch role on purpose: the
+/// administrator of one branch is not thereby entitled to another's accounts.
+model GroupMember {
+  id        String    @id @default(cuid())
+  groupId   String
+  userId    String
+  role      GroupRole
+  createdAt DateTime  @default(now())
+
+  group OrganizationGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user  User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([userId])
+  @@map("group_members")
+}
+
+/// Which branches a person may work in, and as what. Being a doctor at one
+/// branch says nothing about being anything at another.
+model OrganizationMembership {
+  id             String    @id @default(cuid())
+  userId         String
+  organizationId String
+  role           StaffRole
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([userId, organizationId])
+  @@index([organizationId, isActive])
+  @@map("organization_memberships")
+}
+
+/// Money or work moving between two branches. Posts to both sets of books at
+/// once, or to neither.
+model IntercompanyTransaction {
+  id                 String             @id @default(cuid())
+  reference          String             @unique
+  groupId            String
+  kind               IntercompanyKind
+  status             IntercompanyStatus @default(PENDING)
+  fromOrganizationId String
+  toOrganizationId   String
+  amount             Decimal            @db.Decimal(14, 2)
+  currencyCode       String
+  description        String
+  entryDate          DateTime
+  createdById        String
+  decidedById        String?
+  decidedAt          DateTime?
+  decisionNote       String?
+  fromEntryId        String?            @unique
+  toEntryId          String?            @unique
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  group            OrganizationGroup @relation(fields: [groupId], references: [id])
+  fromOrganization Organization      @relation("IntercompanyFrom", fields: [fromOrganizationId], references: [id])
+  toOrganization   Organization      @relation("IntercompanyTo", fields: [toOrganizationId], references: [id])
+  createdBy        User              @relation("IntercompanyCreatedBy", fields: [createdById], references: [id])
+  decidedBy        User?             @relation("IntercompanyDecidedBy", fields: [decidedById], references: [id])
+
+  @@index([groupId, status])
+  @@index([fromOrganizationId, toOrganizationId])
+  @@map("intercompany_transactions")
+}
+
+// ─── Internal messaging ───────────────────────────────────────────────────────
+
+enum ConversationKind {
+  DIRECT
+  GROUP
+}
+
+enum MessagePriority {
+  NORMAL
+  /// Asks every recipient to say they have seen it.
+  URGENT
+}
+
+model Conversation {
+  id             String           @id @default(cuid())
+  kind           ConversationKind
+  title          String?
+  /// Both staff ids of a direct conversation, sorted and joined, so two people
+  /// who open a chat with each other at the same moment get one, not two.
+  directKey      String?
+  /// What the conversation is about, when it is about a patient.
+  patientId      String?
+  createdById    String
+  lastMessageAt  DateTime         @default(now())
+  organizationId String
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  patient      Patient?             @relation(fields: [patientId], references: [id])
+  createdBy    Staff                @relation("ConversationCreatedBy", fields: [createdById], references: [id])
+  organization Organization         @relation(fields: [organizationId], references: [id])
+  members      ConversationMember[]
+  messages     Message[]
+
+  @@unique([organizationId, directKey])
+  @@index([organizationId, lastMessageAt])
+  @@index([patientId])
+  @@map("conversations")
+}
+
+model ConversationMember {
+  id             String    @id @default(cuid())
+  conversationId String
+  staffId        String
+  isOwner        Boolean   @default(false)
+  isMuted        Boolean   @default(false)
+  lastReadAt     DateTime?
+  joinedAt       DateTime  @default(now())
+  /// Set when somebody leaves or is removed. The row stays, so the messages
+  /// they were there for still say who they were.
+  leftAt         DateTime?
+  organizationId String
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  staff        Staff        @relation(fields: [staffId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([conversationId, staffId])
+  @@index([staffId, leftAt])
+  @@index([organizationId])
+  @@map("conversation_members")
+}
+
+model Message {
+  id             String          @id @default(cuid())
+  conversationId String
+  senderId       String
+  /// Encrypted at rest, like a clinical note: staff write about patients here.
+  content        String
+  priority       MessagePriority @default(NORMAL)
+  /// Chosen by the sender's browser, so a send retried on a bad connection
+  /// arrives once.
+  clientId       String
+  replyToId      String?
+  retractedAt    DateTime?
+  organizationId String
+  createdAt      DateTime        @default(now())
+
+  conversation     Conversation             @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender           Staff                    @relation("MessageSender", fields: [senderId], references: [id])
+  replyTo          Message?                 @relation("MessageReply", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies          Message[]                @relation("MessageReply")
+  organization     Organization             @relation(fields: [organizationId], references: [id])
+  acknowledgements MessageAcknowledgement[]
+
+  @@unique([senderId, clientId])
+  @@index([conversationId, createdAt])
+  @@index([organizationId])
+  @@map("messages")
+}
+
+model MessageAcknowledgement {
+  id             String   @id @default(cuid())
+  messageId      String
+  staffId        String
+  acknowledgedAt DateTime @default(now())
+  organizationId String
+
+  message      Message      @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  staff        Staff        @relation(fields: [staffId], references: [id])
+  organization Organization @relation(fields: [organizationId], references: [id])
+
+  @@unique([messageId, staffId])
+  @@index([staffId])
+  @@map("message_acknowledgements")
 }

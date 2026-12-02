@@ -50,6 +50,17 @@ test.describe("patient chart and dashboard", () => {
 
   test("dashboard reports live episode, ward and unbilled figures", async ({ page, request }) => {
     const token = await apiToken(request);
+
+    // Something that is genuinely low, of its own: an item with a reorder
+    // level and nothing on hand. This used to rely on whatever an earlier spec
+    // happened to leave unstocked, and passed or failed with the run order.
+    const s = Date.now().toString().slice(-6);
+    const low = await request.post(`${API_BASE}/inventory/items`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { code: `LOW${s}`, name: `Running low ${s}`, unit: "pack", reorderLevel: 5 },
+    });
+    expect(low.status(), await low.text()).toBe(201);
+
     const stats = await (
       await request.get(`${API_BASE}/dashboard/stats`, {
         headers: { Authorization: `Bearer ${token}` },

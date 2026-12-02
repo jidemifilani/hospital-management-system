@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { assertDistinctFieldNames } from "./helpers";
+import { API_BASE, apiToken, assertDistinctFieldNames, uniqueSuffix } from "./helpers";
 
 /**
  * Guards against the mistake that has bitten this suite twice: a field whose
@@ -50,12 +50,20 @@ test.describe("form fields can be told apart", () => {
 
   test("a helpdesk ticket's reply box is not confused with the internal-note box", async ({
     page,
+    request,
   }) => {
-    await page.goto("/helpdesk");
+    // Its own ticket: a fresh database has none to open.
+    const title = `Label check ${uniqueSuffix()}`;
+    const res = await request.post(`${API_BASE}/helpdesk`, {
+      headers: { Authorization: `Bearer ${await apiToken(request)}` },
+      data: { title, description: "x", category: "OTHER", location: "Ward 1", priority: "LOW" },
+    });
+    expect(res.status(), await res.text()).toBe(201);
 
-    const anyTicket = page.getByRole("row").nth(1);
-    await expect(anyTicket).toBeVisible();
-    await anyTicket.click();
+    await page.goto("/helpdesk");
+    const ticket = page.getByRole("row").filter({ hasText: title });
+    await expect(ticket).toBeVisible();
+    await ticket.click();
 
     const detail = page.getByRole("dialog");
     await expect(detail).toBeVisible();

@@ -15,14 +15,21 @@ export default function PatientLoginPage() {
   const [form, setForm] = useState({ phone: "", dateOfBirth: "" });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [hospitals, setHospitals] = useState<{ id: string; name: string }[]>([]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const signIn = async (organizationId?: string) => {
     setLoading(true);
     setError("");
     try {
       const base = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
-      const { data } = await axios.post(`${base}/api/v1/portal/auth/login`, form);
+      const { data } = await axios.post(`${base}/api/v1/portal/auth/login`, {
+        ...form,
+        ...(organizationId && { organizationId }),
+      });
+      if (data.chooseHospital) {
+        setHospitals(data.chooseHospital);
+        return;
+      }
       localStorage.setItem("portal_token", data.token);
       localStorage.setItem("portal_patient", JSON.stringify(data.patient));
       router.push("/portal");
@@ -31,6 +38,11 @@ export default function PatientLoginPage() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void signIn();
   };
 
   return (
@@ -46,10 +58,33 @@ export default function PatientLoginPage() {
           <CardDescription>Sign in with your registered phone number and date of birth</CardDescription>
         </CardHeader>
         <CardContent>
+          {error && (
+            <div role="alert" className="mb-4 rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">
+              {error}
+            </div>
+          )}
+          {hospitals.length > 0 ? (
+            <div className="space-y-3">
+              <p className="text-sm">
+                You are registered at more than one of our hospitals. Which would you like to see?
+              </p>
+              {hospitals.map((h) => (
+                <Button
+                  key={h.id}
+                  variant="outline"
+                  className="h-11 w-full"
+                  disabled={loading}
+                  onClick={() => void signIn(h.id)}
+                >
+                  {h.name}
+                </Button>
+              ))}
+              <Button variant="ghost" className="w-full" onClick={() => setHospitals([])}>
+                Back
+              </Button>
+            </div>
+          ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
-            {error && (
-              <div className="rounded-lg bg-destructive/10 px-4 py-3 text-sm text-destructive">{error}</div>
-            )}
             <div className="space-y-1">
               <Label htmlFor="phone">Phone Number</Label>
               <Input
@@ -75,6 +110,7 @@ export default function PatientLoginPage() {
               Sign In
             </Button>
           </form>
+          )}
           <p className="mt-4 text-center text-xs text-muted-foreground">
             Use the phone number you registered with at the hospital.
           </p>

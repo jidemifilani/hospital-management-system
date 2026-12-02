@@ -11,21 +11,51 @@ export class PortalService {
     private config: ConfigService,
   ) {}
 
-  async login(phone: string, dateOfBirth: string) {
-    const patient = await this.prisma.patient.findFirst({
-      where: { phone, deletedAt: null },
+  /**
+   * Signs a patient in by phone number and date of birth.
+   *
+   * One refusal, whichever part was wrong. Saying "no patient with this phone
+   * number" told anybody who asked whether a given person is a patient here,
+   * which is itself confidential, and told an attacker which numbers were
+   * worth guessing dates against.
+   *
+   * Every record with the phone number is considered, not the first one found:
+   * families share a phone, and a patient of two hospitals in a group has a
+   * record at each. Somebody matching more than one is asked which, and is
+   * only asked once both halves already matched.
+   */
+  async login(phone: string, dateOfBirth: string, organizationId?: string) {
+    const provided = new Date(dateOfBirth).toISOString().split("T")[0];
+
+    const candidates = await this.prisma.patient.findMany({
+      where: {
+        phone,
+        deletedAt: null,
+        organization: { isActive: true },
+        ...(organizationId && { organizationId }),
+      },
       select: {
         id: true, mrn: true, firstName: true, lastName: true,
         dateOfBirth: true, gender: true, email: true, phone: true,
-        organizationId: true,
+        organizationId: true, organization: { select: { name: true } },
       },
+      orderBy: { createdAt: "asc" },
     });
 
-    if (!patient) throw new UnauthorizedException("No patient found with this phone number");
+    const matches = candidates.filter(
+      (p) => new Date(p.dateOfBirth).toISOString().split("T")[0] === provided,
+    );
+    const patient = matches[0];
+    if (!patient) {
+      throw new UnauthorizedException("We could not find a patient with those details");
+    }
 
-    const dob = new Date(patient.dateOfBirth).toISOString().split("T")[0];
-    const provided = new Date(dateOfBirth).toISOString().split("T")[0];
-    if (dob !== provided) throw new UnauthorizedException("Date of birth does not match");
+    const hospitals = new Map(matches.map((p) => [p.organizationId, p.organization.name]));
+    if (hospitals.size > 1) {
+      return {
+        chooseHospital: [...hospitals].map(([id, name]) => ({ id, name })),
+      };
+    }
 
     const token = this.jwt.sign(
       { sub: patient.id, role: "PATIENT", organizationId: patient.organizationId },

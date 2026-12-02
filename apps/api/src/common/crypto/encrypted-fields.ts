@@ -34,6 +34,10 @@ export const ENCRYPTED_FIELDS: Readonly<Record<string, readonly string[]>> = {
     "emergencyContactRelation",
   ],
   ClinicalNote: ["subjective", "objective", "assessment", "plan", "content"],
+  // Staff write about patients here as freely as in a note, so it is stored
+  // the same way. Named `content` rather than `body` on purpose: the audit
+  // trail redacts by field name, and `content` was already on its list.
+  Message: ["content"],
 };
 
 /** Nested-write wrappers whose payload is itself a row of the related model. */

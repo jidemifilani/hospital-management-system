@@ -126,11 +126,23 @@ test.describe("API contract the UI depends on", () => {
     const token = await apiToken(request);
     const headers = { Authorization: `Bearer ${token}` };
 
-    const patients = await (
-      await request.get(`${API_BASE}/patients?limit=1`, { headers })
-    ).json();
-    const id = patients.data[0]?.id;
-    expect(id, "seed data should include at least one patient").toBeTruthy();
+    // Its own patient, rather than whichever one the database happens to hold:
+    // a fresh database holds none.
+    const created = await request.post(`${API_BASE}/patients`, {
+      headers,
+      data: {
+        firstName: "Contract",
+        lastName: `Patient${Date.now().toString().slice(-6)}`,
+        dateOfBirth: "1985-06-15",
+        gender: "MALE",
+        phone: `+23480${Date.now().toString().slice(-8)}`,
+        emergencyContactName: "Kin",
+        emergencyContactPhone: "+2348011112222",
+        emergencyContactRelation: "Brother",
+      },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    const id = (await created.json()).id;
 
     for (const path of ["summary", "vitals", "notes", "diagnoses"]) {
       const res = await request.get(`${API_BASE}/emr/patients/${id}/${path}`, { headers });

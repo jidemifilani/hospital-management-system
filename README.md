@@ -131,10 +131,25 @@ routes `/api/v1/*` to the API and everything else to the web app — `/api/auth/
 belongs to the web app, since that is next-auth.
 
 **Do not seed.** The seed creates accounts whose passwords are in this README;
-it refuses to run when `NODE_ENV=production` for that reason. Create the real
-organisation, staff and price list instead, and if you do want demo data on a
-live deployment, say so explicitly with
+it refuses to run when `NODE_ENV=production` for that reason. Create the first
+hospital and its first administrator:
+
+```bash
+docker compose exec \
+  -e BOOTSTRAP_HOSPITAL_NAME="St. Mary's Hospital" \
+  -e BOOTSTRAP_ADMIN_EMAIL="you@hospital.ng" \
+  -e BOOTSTRAP_ADMIN_FIRST_NAME="Ada" \
+  -e BOOTSTRAP_ADMIN_LAST_NAME="Obi" \
+  api node dist/cli/bootstrap.js
+```
+
+It prints a password once, and refuses to run against a database that already has a
+hospital in it. Then create the real staff and price list through the admin
+screens. If you do want demo data on a live deployment, say so explicitly with
 `SEED_PRODUCTION="yes-this-is-demo-data"`.
+
+**Behind Caddy, set `TRUST_PROXY_HOPS=1`** once the API's own port is no
+longer reachable from outside, and check it with `/api/v1/health/whoami`.
 
 **Keep the keys somewhere other than the server.** Losing
 `FIELD_ENCRYPTION_KEY` loses every encrypted patient column, including in the

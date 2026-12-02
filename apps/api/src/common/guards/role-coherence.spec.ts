@@ -46,6 +46,8 @@ const DELIBERATELY_ADMIN_ONLY: Record<string, string> = {
   "accounting:manage": "posting to the ledger",
   "inventory:read": "UNDECIDED: should a pharmacist be able to see drug stock?",
   "inventory:manage": "receiving and adjusting stock",
+  "group:read": "another hospital's figures; the group must admit the person as well",
+  "group:manage": "opening branches and deciding who works in them",
 };
 
 /**

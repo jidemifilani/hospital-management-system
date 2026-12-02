@@ -9,6 +9,6 @@ import { PrismaModule } from "../prisma/prisma.module";
   imports: [PrismaModule],
   controllers: [AccountingController],
   providers: [AccountingService, AccountingListener, ChartSeeder],
-  exports: [AccountingService],
+  exports: [AccountingService, ChartSeeder],
 })
 export class AccountingModule {}

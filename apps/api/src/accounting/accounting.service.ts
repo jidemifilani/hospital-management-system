@@ -5,6 +5,9 @@ import { customAlphabet } from "nanoid";
 import { PrismaService } from "../prisma/prisma.service";
 import { ACCOUNTS } from "./chart-of-accounts";
 
+/** The service's own client, or a transaction it has been handed. */
+type Db = Prisma.TransactionClient;
+
 const genEntryNo = customAlphabet("0123456789", 8);
 
 const ZERO = new Decimal(0);
@@ -18,13 +21,21 @@ type CashFlowSection = "operating" | "investing" | "financing";
 const INVESTING_CODE_PREFIXES = ["14"];
 
 /**
+ * Money lent to or borrowed from another branch. Financing, not operating: a
+ * branch that received a transfer has not earned anything, and counting it as
+ * operating cash would make the branch being propped up look like the healthy
+ * one.
+ */
+const FINANCING_CODES: readonly string[] = [ACCOUNTS.DUE_FROM_GROUP, ACCOUNTS.DUE_TO_GROUP];
+
+/**
  * Which section of the cash flow statement a counterpart account belongs to.
  * Equity movements (capital introduced, dividends) are financing; fixed assets
  * are investing; working capital, revenue and expenses are all operating.
  */
 function classifyCashFlow(code: string, type: AccountType): CashFlowSection {
   if (INVESTING_CODE_PREFIXES.some((p) => code.startsWith(p))) return "investing";
-  if (type === "EQUITY") return "financing";
+  if (type === "EQUITY" || FINANCING_CODES.includes(code)) return "financing";
   return "operating";
 }
 
@@ -61,18 +72,22 @@ export class AccountingService {
    *
    * Idempotent on (source, sourceId), so a replayed domain event cannot post
    * the same transaction to the ledger twice.
+   *
+   * Takes a transaction when the entry must stand or fall with others, as the
+   * two halves of an intercompany posting do.
    */
-  async postEntry(input: PostEntryInput) {
+  async postEntry(input: PostEntryInput, db: Db = this.prisma) {
     if (input.lines.length < 2) {
       throw new BadRequestException("A journal entry needs at least two lines");
     }
 
     const entryDate = input.entryDate ?? new Date();
-    await this.assertPeriodOpen(entryDate, input.organizationId);
+    await this.assertPeriodOpen(entryDate, input.organizationId, db);
 
     const accounts = await this.resolveAccounts(
       input.lines.map((l) => l.accountCode),
       input.organizationId,
+      db,
     );
 
     let totalDebit = ZERO;
@@ -83,6 +98,16 @@ export class AccountingService {
       if (!account.isPostable) {
         throw new BadRequestException(
           `Account ${line.accountCode} is a group account and cannot be posted to`,
+        );
+      }
+
+      // Consolidation removes everything on these accounts, on the footing
+      // that the other branch holds the mirror image. An entry made by hand
+      // has no mirror image, so it would simply vanish from the group's books.
+      if (account.isIntercompany && input.source !== "INTERCOMPANY") {
+        throw new BadRequestException(
+          `Account ${line.accountCode} is kept by the intercompany ledger. Record the dealing ` +
+            `between the two branches there, so that both sets of books carry it.`,
         );
       }
 
@@ -121,7 +146,7 @@ export class AccountingService {
     }
 
     try {
-      return await this.prisma.journalEntry.create({
+      return await db.journalEntry.create({
         data: {
           entryNumber: `JE-${genEntryNo()}`,
           entryDate,
@@ -138,7 +163,7 @@ export class AccountingService {
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
         this.logger.debug(`Entry already posted for ${input.source}:${input.sourceId} — skipping`);
-        return this.prisma.journalEntry.findFirst({
+        return db.journalEntry.findFirst({
           where: { source: input.source ?? "MANUAL", sourceId: input.sourceId ?? null },
           include: { lines: { include: { account: true } } },
         });
@@ -149,7 +174,31 @@ export class AccountingService {
 
   /** Corrects a posted entry by writing its mirror image, never by editing it. */
   async reverseEntry(id: string, organizationId: string, postedById?: string | null) {
-    const original = await this.prisma.journalEntry.findFirst({
+    // Half of a pair. Undoing one side alone leaves the other branch owing, or
+    // owed, money that this one no longer believes in. Asked of the accounts
+    // rather than of the entry's source, because the entry that reverses a
+    // pair is an ordinary adjustment and could otherwise be reversed again.
+    const halfOfPair = await this.prisma.journalEntry.findFirst({
+      where: { id, organizationId, lines: { some: { account: { isIntercompany: true } } } },
+      select: { id: true },
+    });
+    if (halfOfPair) {
+      throw new BadRequestException(
+        "This entry has a counterpart in another branch. Reverse it from the intercompany ledger, which undoes both.",
+      );
+    }
+
+    return this.prisma.$transaction((tx) => this.reverseIn(tx, id, organizationId, postedById));
+  }
+
+  /**
+   * The reversal itself, inside somebody else's transaction.
+   *
+   * Public for the intercompany ledger, which reverses two entries in two sets
+   * of books together. Everything else goes through reverseEntry.
+   */
+  async reverseIn(tx: Db, id: string, organizationId: string, postedById?: string | null) {
+    const original = await tx.journalEntry.findFirst({
       where: { id, organizationId },
       include: { lines: { include: { account: true } } },
     });
@@ -158,40 +207,36 @@ export class AccountingService {
       throw new BadRequestException("Entry has already been reversed");
     }
 
-    const reversal = await this.prisma.$transaction(async (tx) => {
-      const created = await tx.journalEntry.create({
-        data: {
-          entryNumber: `JE-${genEntryNo()}`,
-          entryDate: new Date(),
-          description: `Reversal of ${original.entryNumber}: ${original.description}`,
-          source: "ADJUSTMENT",
-          reversesId: original.id,
-          postedById: postedById ?? null,
-          organizationId,
-          lines: {
-            create: original.lines.map((l) => ({
-              accountId: l.accountId,
-              debit: l.credit,
-              credit: l.debit,
-              description: l.description,
-              partnerType: l.partnerType,
-              partnerId: l.partnerId,
-              organizationId,
-            })),
-          },
+    const created = await tx.journalEntry.create({
+      data: {
+        entryNumber: `JE-${genEntryNo()}`,
+        entryDate: new Date(),
+        description: `Reversal of ${original.entryNumber}: ${original.description}`,
+        source: "ADJUSTMENT",
+        reversesId: original.id,
+        postedById: postedById ?? null,
+        organizationId,
+        lines: {
+          create: original.lines.map((l) => ({
+            accountId: l.accountId,
+            debit: l.credit,
+            credit: l.debit,
+            description: l.description,
+            partnerType: l.partnerType,
+            partnerId: l.partnerId,
+            organizationId,
+          })),
         },
-        include: { lines: true },
-      });
-
-      await tx.journalEntry.update({
-        where: { id: original.id },
-        data: { status: "REVERSED" },
-      });
-
-      return created;
+      },
+      include: { lines: true },
     });
 
-    return reversal;
+    await tx.journalEntry.update({
+      where: { id: original.id },
+      data: { status: "REVERSED" },
+    });
+
+    return created;
   }
 
   // ── Reports ────────────────────────────────────────────────────────────────
@@ -505,9 +550,9 @@ export class AccountingService {
 
   // ── Internals ──────────────────────────────────────────────────────────────
 
-  private async resolveAccounts(codes: string[], organizationId: string) {
+  private async resolveAccounts(codes: string[], organizationId: string, db: Db) {
     const unique = [...new Set(codes)];
-    const accounts = await this.prisma.account.findMany({
+    const accounts = await db.account.findMany({
       where: { code: { in: unique }, organizationId },
     });
 
@@ -519,8 +564,8 @@ export class AccountingService {
     return found;
   }
 
-  private async assertPeriodOpen(date: Date, organizationId: string) {
-    const closed = await this.prisma.fiscalPeriod.findFirst({
+  private async assertPeriodOpen(date: Date, organizationId: string, db: Db) {
+    const closed = await db.fiscalPeriod.findFirst({
       where: {
         organizationId,
         isClosed: true,

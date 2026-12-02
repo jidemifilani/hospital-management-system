@@ -21,20 +21,11 @@ COPY --from=pruner /app/out/full/ .
 COPY --from=pruner /app/out/package-lock.json ./package-lock.json
 COPY tsconfig.base.json ./
 
-# npm must not build the @hms/* packages; turbo must.
-#
-# npm runs each workspace's prepare script during install and does not order
-# them by dependency: @hms/utils compiles against @hms/types and was built
-# first, failing on TS2307. --ignore-scripts does not help, because npm
-# treats a workspace's prepare as building a local dependency rather than as
-# a lifecycle script, and runs it anyway.
-#
-# So the prepare scripts are dropped from the manifests here, and the next
-# stage builds the packages with turbo, which does order them --
-# dependsOn: ["^build"] is exactly that. Scripts stay enabled for everything
-# else, so native modules such as bcrypt still compile.
-RUN node -e 'const fs = require("fs"); for (const d of fs.readdirSync("packages")) { const f = "packages/" + d + "/package.json"; const j = JSON.parse(fs.readFileSync(f, "utf8")); if (j.scripts) delete j.scripts.prepare; fs.writeFileSync(f, JSON.stringify(j, null, 2)); }'
-
+# The root prepare script builds the @hms/* packages with turbo, which orders
+# them. They used to have a prepare script each, and npm runs those in whatever
+# order it likes: @hms/utils compiles against @hms/types and was built first.
+# This file worked round that by deleting the scripts, and nothing else did, so
+# every install outside a container -- CI, Vercel, a new laptop -- failed.
 RUN npm ci
 
 FROM installer AS builder
@@ -60,6 +51,12 @@ RUN adduser --system --uid 1001 nestjs
 COPY --from=builder --chown=nestjs:nodejs /app/apps/api/dist ./dist
 COPY --from=builder --chown=nestjs:nodejs /app/apps/api/prisma ./prisma
 COPY --from=builder --chown=nestjs:nodejs /app/node_modules ./node_modules
+# The shared @hms/* packages. npm installs workspace packages as symlinks --
+# node_modules/@hms/config is ../../packages/config -- so copying node_modules
+# alone leaves them pointing at nothing. The image built, and the API died on
+# its first require of @hms/config, before it could answer a health check. CI
+# now starts this image, so it cannot be built and never run again.
+COPY --from=builder --chown=nestjs:nodejs /app/packages ./packages
 
 # Uploaded documents are written here, and in production they are patient
 # records. Created in the image, owned by the user that runs the API, so that

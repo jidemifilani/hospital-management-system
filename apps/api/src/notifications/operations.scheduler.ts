@@ -222,12 +222,19 @@ export class OperationsScheduler {
     const find = (targetRoles: string[]) =>
       this.prisma.user.findMany({
         where: {
-          organizationId,
-          role: { in: targetRoles as never },
+          // By membership, so somebody who works here but whose account was
+          // created at another branch is told too, and so the role that counts
+          // is the one they hold here.
+          memberships: {
+            some: { organizationId, isActive: true, role: { in: targetRoles as never } },
+          },
           status: "ACTIVE",
           deletedAt: null,
         },
-        select: { email: true, staff: { select: { phone: true } } },
+        select: {
+          email: true,
+          staff: { where: { organizationId }, select: { phone: true }, take: 1 },
+        },
       });
 
     let recipients = await find(roles);
@@ -251,7 +258,7 @@ export class OperationsScheduler {
     for (const r of recipients) {
       this.events.emit("notification.send", {
         channel: "email",
-        to: { email: r.email, phone: r.staff?.phone },
+        to: { email: r.email, phone: r.staff[0]?.phone },
         subject,
         body,
       });

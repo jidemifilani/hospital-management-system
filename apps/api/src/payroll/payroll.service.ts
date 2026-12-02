@@ -16,6 +16,19 @@ export class PayrollService {
     });
     if (existing) throw new ConflictException("Payroll already exists for this staff, month, and year");
 
+    // Somebody working in two branches has a staff record in each, and is paid
+    // by the one their account belongs to. Without this, both would run
+    // payroll for them and neither would see the other doing it.
+    const paidElsewhere = await this.prisma.staff.findFirst({
+      where: { id: data.staffId, organizationId, NOT: { user: { organizationId } } },
+      select: { id: true },
+    });
+    if (paidElsewhere) {
+      throw new BadRequestException(
+        "This person is employed by another branch and is paid there. Charge their time between branches instead.",
+      );
+    }
+
     const components: any[] = data.components ?? [];
 
     // Auto-compute statutory deductions if requested

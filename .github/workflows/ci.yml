@@ -29,8 +29,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
 
-      # `npm ci` runs each workspace package's prepare script, which is what
-      # builds @hms/config, @hms/types and @hms/utils into dist.
+      # `npm ci` runs the root prepare script, which builds @hms/config,
+      # @hms/types and @hms/utils into dist, in order.
       - run: npm ci
 
       # The Prisma client is generated code the types depend on; without it
@@ -84,6 +84,8 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://caresync:caresync@localhost:5432/caresync
+      # Named by the schema, so every prisma command needs it. No pooler here.
+      DIRECT_URL: postgresql://caresync:caresync@localhost:5432/caresync
       REDIS_URL: redis://localhost:6379
       JWT_ACCESS_SECRET: ci-access-secret-not-used-anywhere-real-0000000000000000
       NEXTAUTH_SECRET: ci-nextauth-secret-not-used-anywhere-real-000000000000
@@ -118,6 +120,12 @@ jobs:
 
       - name: Seed
         run: npx ts-node prisma/seed.ts
+        working-directory: apps/api
+
+      # Two hospitals in one database, and everything one might do to the
+      # other. Needs a real Postgres: half of the isolation is triggers.
+      - name: Isolation between hospitals
+        run: npm run test:int
         working-directory: apps/api
 
       - name: Build API
@@ -179,12 +187,18 @@ jobs:
   # A backup nobody has restored is a file, not a backup. This takes a real one
   # and restores it into a second database on every push, so the day it is
   # needed is not the first time anyone has tried.
+  #
+  # On Postgres 17, the version production runs on Neon, with the dump and
+  # restore tools run inside that same container. The runner's own pg_dump is
+  # whatever version the image ships, and it was newer than the server here: it
+  # wrote `SET transaction_timeout`, which a 16 server does not know, and the
+  # restore stopped on it. Tools and server now cannot drift apart.
   backup-restore:
     name: Backup and restore
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_USER: caresync
           POSTGRES_PASSWORD: caresync
@@ -198,6 +212,8 @@ jobs:
 
     env:
       DATABASE_URL: postgresql://caresync:caresync@localhost:5432/caresync
+      # Named by the schema, so every prisma command needs it. No pooler here.
+      DIRECT_URL: postgresql://caresync:caresync@localhost:5432/caresync
       FIELD_ENCRYPTION_KEY: 00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
       BACKUP_ENCRYPTION_KEY: ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100
       BACKUP_DIR: /tmp/caresync-backups
@@ -225,10 +241,13 @@ jobs:
         run: npx ts-node prisma/seed.ts
         working-directory: apps/api
 
-      # The runner already has the postgres client tools, so PG_DOCKER_CONTAINER
-      # stays unset here and pg_dump runs directly.
+      # pg_dump runs inside the database's own container, so its version is the
+      # server's. See the note on this job. Set per step, not for the job:
+      # GitHub only allows the `job` context, which names the container, here.
       - name: Take a backup
         run: npm run backup
+        env:
+          PG_DOCKER_CONTAINER: ${{ job.services.postgres.id }}
 
       - name: Prove it is encrypted, and has a manifest
         run: |
@@ -243,11 +262,15 @@ jobs:
 
       - name: Restore it and check the result
         run: npm run backup:verify
+        env:
+          PG_DOCKER_CONTAINER: ${{ job.services.postgres.id }}
 
       # Restoring over a populated database without --force would be an easy
       # way to lose a hospital's records, so the refusal is part of the
       # contract and is checked here rather than trusted.
       - name: Refuses to overwrite a populated database
+        env:
+          PG_DOCKER_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           FILE=$(ls "$BACKUP_DIR"/*.dump.enc | head -1)
           if node scripts/restore.js "$FILE"; then
@@ -259,9 +282,35 @@ jobs:
   # exercised it: both Dockerfiles pruned a workspace name that does not exist
   # (`api` rather than `@hms/api`), so neither image had ever been built. A
   # deployment path nobody runs is a deployment path that does not work.
+  #
+  # Building was not enough either. The API image built and then could not
+  # start, because the shared packages it requires were left out of it; nobody
+  # had run it. So it is run here, the way a first deploy runs it.
   images:
     name: Container images
     runs-on: ubuntu-latest
+    services:
+      # 17, as on Neon: the image's own migrations run against it.
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: caresync
+          POSTGRES_PASSWORD: caresync
+          POSTGRES_DB: caresync
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U caresync"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -273,8 +322,42 @@ jobs:
           context: .
           file: apps/api/Dockerfile
           push: false
+          # Into the local engine, so the next step can run it.
+          load: true
+          tags: caresync-api:ci
           cache-from: type=gha,scope=api
           cache-to: type=gha,mode=max,scope=api
+
+      - name: The API image migrates, sets up a first hospital, starts and signs in
+        env:
+          DB: postgresql://caresync:caresync@localhost:5432/caresync
+        run: |
+          # Throwaway values for a database that lives as long as this job.
+          run() {
+            docker run --rm --network host \
+              -e NODE_ENV=production -e DATABASE_URL="$DB" -e DIRECT_URL="$DB" \
+              -e REDIS_URL=redis://localhost:6379 \
+              -e JWT_ACCESS_SECRET=ci-access-secret-not-used-anywhere-real-0000000000000000 \
+              -e FIELD_ENCRYPTION_KEY=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff \
+              "$@"
+          }
+          run caresync-api:ci npx prisma migrate deploy
+          run -e BOOTSTRAP_HOSPITAL_NAME="CI Hospital" -e BOOTSTRAP_ADMIN_EMAIL=ci@example.test \
+              -e BOOTSTRAP_ADMIN_FIRST_NAME=Ci -e BOOTSTRAP_ADMIN_LAST_NAME=Admin \
+              -e BOOTSTRAP_ADMIN_PASSWORD=ci-only-password-1 caresync-api:ci node dist/cli/bootstrap.js
+
+          run -d --name api caresync-api:ci > /dev/null
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:4000/api/v1/health > /dev/null && break
+            sleep 1
+          done
+          curl -sf http://localhost:4000/api/v1/health || { echo "the API never answered:"; docker logs api; exit 1; }
+
+          curl -sf -X POST http://localhost:4000/api/v1/auth/login \
+            -H 'content-type: application/json' \
+            -d '{"email":"ci@example.test","password":"ci-only-password-1"}' \
+            | grep -q accessToken || { echo "could not sign in:"; docker logs api; exit 1; }
+          echo "Migrated, set up, started and signed in."
 
       - name: Build the web image
         uses: docker/build-push-action@v6

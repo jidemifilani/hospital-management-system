@@ -34,6 +34,16 @@ const PHI_READ_ROUTES = [
   /\/documents\/:id\/download$/,
 ];
 
+/**
+ * Writes that are not recorded, with the reason.
+ *
+ * Opening a conversation marks it read, so this would be a row kept for seven
+ * years every time anybody glanced at their messages — several for each one
+ * that says who changed a prescription. When it was read is already kept, on
+ * the membership itself.
+ */
+const NOT_AUDITED = [/\/messages\/conversations\/:id\/read$/];
+
 const SENSITIVE_FIELDS = new Set([
   "password",
   "currentPassword",
@@ -95,7 +105,7 @@ export class AuditInterceptor implements NestInterceptor {
         : undefined);
 
     // Only successful requests are recorded — tap's next arm does not fire on error.
-    if (!action) return next.handle();
+    if (!action || NOT_AUDITED.some((p) => p.test(routePath))) return next.handle();
 
     return next.handle().pipe(
       tap((body) => {
@@ -105,19 +115,27 @@ export class AuditInterceptor implements NestInterceptor {
         const sensitive = SENSITIVE_PATHS.some((p) => p.test(req.url));
 
         this.events.emit("audit.log", {
-          userId: user?.sub ?? this.idFrom(body, "userId"),
+          // Nobody is signed in yet when somebody signs in, so who it was comes
+          // from the answer. Without this every sign-in was recorded against
+          // no one, in no hospital, where the audit screen never shows it.
+          userId: this.staffUser(user) ?? this.idFrom(body, "userId") ?? this.signedIn(req.url, body, "id"),
           action: this.refineAction(action, req.url),
           resource,
           resourceId: resourceId ?? this.idFrom(body, "id"),
           // Credential-bearing endpoints are still audited — the fact of a
           // login matters — but their bodies are never stored.
-          metadata: sensitive ? undefined : this.scrub(req.body),
+          metadata: sensitive ? undefined : this.withPatient(user, this.scrub(req.body)),
           ipAddress: req.ip ?? req.socket?.remoteAddress,
           userAgent: req.headers?.["user-agent"],
-          organizationId: user?.organizationId,
+          organizationId: user?.organizationId ?? this.signedIn(req.url, body, "organizationId"),
         });
       }),
     );
+  }
+
+  /** A patient's own action names the patient, since there is no user to name. */
+  private withPatient(user: JwtPayload | undefined, body?: Record<string, unknown>) {
+    return user && String(user.role) === "PATIENT" ? { ...body, byPatient: user.sub } : body;
   }
 
   /** Turns "/api/v1/patients/:id/notes" into resource "patients/notes". */
@@ -143,6 +161,23 @@ export class AuditInterceptor implements NestInterceptor {
     if (/\/auth\/logout/.test(url)) return "LOGOUT";
     if (/\/auth\/login/.test(url)) return "LOGIN";
     return action;
+  }
+
+  /**
+   * Who to put it down to, if it was a member of staff.
+   *
+   * A patient's token carries a patient's id, which is not a user. Written as
+   * one it broke the foreign key, the write failed, and nothing a patient did
+   * on the portal was ever recorded.
+   */
+  private staffUser(user: JwtPayload | undefined): string | undefined {
+    return user && String(user.role) !== "PATIENT" ? user.sub : undefined;
+  }
+
+  private signedIn(url: string, body: unknown, key: string): string | undefined {
+    return /\/auth\/(login|refresh)/.test(url) && !/\/portal\//.test(url)
+      ? this.idFrom(body, key)
+      : undefined;
   }
 
   private idFrom(body: unknown, key: string): string | undefined {

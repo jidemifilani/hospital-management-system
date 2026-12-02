@@ -48,6 +48,9 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-caresync}:${POSTGRES_PASSWORD:-caresync_secret}@postgres:5432/${POSTGRES_DB:-caresync}
+      # The schema names it, so prisma refuses to run without it. There is no
+      # pooler here, so it is the same address.
+      DIRECT_URL: postgresql://${POSTGRES_USER:-caresync}:${POSTGRES_PASSWORD:-caresync_secret}@postgres:5432/${POSTGRES_DB:-caresync}
     command: ["npx", "prisma", "migrate", "deploy"]
 
   api:
@@ -80,6 +83,14 @@ services:
       # returns a patient to localhost after they have paid.
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
       WEB_URL: ${WEB_URL:-http://localhost:3000}
+
+      # Set to 1 once the proxy below is the only way in. Not the default: this
+      # file also publishes the API's own port, and trusting X-Forwarded-For on
+      # a port anybody can reach lets them write whatever address they like.
+      TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-0}
+
+      # Which hospital the public website shows, once there is more than one.
+      PRIMARY_ORG_SLUG: ${PRIMARY_ORG_SLUG:-}
 
       # Unset, each of these fails quietly rather than loudly: payments never
       # initialise, scheduled reports and digests are never delivered, and

@@ -20,7 +20,7 @@ import {
   MonitorDot, UserCheck, AlertTriangle, Droplets, ShieldPlus, Bed, Syringe, ClipboardCheck, ShoppingCart,
   Boxes, Utensils, HeartPulse, Wallet, FileBadge, PersonStanding, Target, MessageSquare, Truck,
   NotepadText, LifeBuoy, GraduationCap, ShieldAlert, Repeat2, Dumbbell,
-  ClipboardPlus, FilePenLine, DoorOpen,
+  ClipboardPlus, FilePenLine, DoorOpen, MessagesSquare, Network,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
 
@@ -28,6 +28,8 @@ const STATIC_PAGES = [
   { href: "/dashboard",    label: "Dashboard",     icon: LayoutDashboard, group: "Pages" },
   { href: "/patients",     label: "Patients",      icon: Users,           group: "Pages" },
   { href: "/appointments", label: "Appointments",  icon: CalendarDays,    group: "Pages" },
+  { href: "/messages",     label: "Messages",      icon: MessagesSquare,  group: "Pages" },
+  { href: "/group",        label: "Hospital Group", icon: Network,        group: "Pages" },
   { href: "/beds",         label: "Beds",          icon: BedDouble,       group: "Pages" },
   { href: "/lab",          label: "Laboratory",    icon: FlaskConical,    group: "Pages" },
   { href: "/radiology",    label: "Radiology",     icon: ScanLine,        group: "Pages" },
