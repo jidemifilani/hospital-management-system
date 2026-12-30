@@ -33,7 +33,7 @@ export class OperationsScheduler {
   /** 07:00 daily — drugs expiring soon, and anything already expired still on shelf. */
   @Cron("0 7 * * *")
   async drugExpiryDigest() {
-    await this.jobs.runOnce("drug-expiry-digest", dailyKey(), () => this.sendDrugExpiryDigest());
+    return this.jobs.runOnce("drug-expiry-digest", dailyKey(), () => this.sendDrugExpiryDigest());
   }
 
   async sendDrugExpiryDigest() {
@@ -71,7 +71,7 @@ export class OperationsScheduler {
   /** 07:15 daily — anything at or below its reorder level. */
   @Cron("15 7 * * *")
   async lowStockDigest() {
-    await this.jobs.runOnce("low-stock-digest", dailyKey(), () => this.sendLowStockDigest());
+    return this.jobs.runOnce("low-stock-digest", dailyKey(), () => this.sendLowStockDigest());
   }
 
   async sendLowStockDigest() {
@@ -117,7 +117,7 @@ export class OperationsScheduler {
   async agingClaimsDigest() {
     // Weekly, so the key is the ISO week: a Monday job keyed by date would
     // run again if the service restarted later the same morning.
-    await this.jobs.runOnce("aging-claims-digest", weeklyKey(), () =>
+    return this.jobs.runOnce("aging-claims-digest", weeklyKey(), () =>
       this.sendAgingClaimsDigest(),
     );
   }
@@ -167,7 +167,7 @@ export class OperationsScheduler {
   /** 07:30 daily — scheduled asset maintenance that has fallen due. */
   @Cron("30 7 * * *")
   async maintenanceDueDigest() {
-    await this.jobs.runOnce("maintenance-due-digest", dailyKey(), () =>
+    return this.jobs.runOnce("maintenance-due-digest", dailyKey(), () =>
       this.sendMaintenanceDueDigest(),
     );
   }

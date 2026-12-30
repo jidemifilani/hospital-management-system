@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "cd ../.. && npm ci",
+  "buildCommand": "npx prisma generate && npm run build",
+  "crons": [
+    { "path": "/api/v1/cron/AuditPartitionsService.monthly", "schedule": "0 2 1 * *" },
+    { "path": "/api/v1/cron/BedChargeScheduler.postNightlyBedCharges", "schedule": "30 0 * * *" },
+    { "path": "/api/v1/cron/OperationsScheduler.agingClaimsDigest", "schedule": "0 8 * * 1" },
+    { "path": "/api/v1/cron/OperationsScheduler.drugExpiryDigest", "schedule": "0 7 * * *" },
+    { "path": "/api/v1/cron/OperationsScheduler.lowStockDigest", "schedule": "15 7 * * *" },
+    { "path": "/api/v1/cron/OperationsScheduler.maintenanceDueDigest", "schedule": "30 7 * * *" },
+    { "path": "/api/v1/cron/RecallScheduler.sweepMissedFollowUps", "schedule": "0 1 * * *" },
+    { "path": "/api/v1/cron/ReminderScheduler.markOverdueInvoices", "schedule": "0 0 * * *" },
+    { "path": "/api/v1/cron/ReminderScheduler.sendAppointmentReminders", "schedule": "0 * * * *" },
+    { "path": "/api/v1/cron/ReportsService.runDue", "schedule": "0 7 * * *" }
+  ]
+}

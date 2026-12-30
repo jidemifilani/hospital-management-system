@@ -106,7 +106,7 @@ export class AuditPartitionsService implements OnModuleInit {
   async monthly() {
     // Creating partitions is idempotent, but two instances issuing the same
     // DDL at once is a deadlock waiting to happen rather than a no-op.
-    await this.jobs.runOnce("audit-partition-maintenance", monthlyKey(), () => this.maintain());
+    return this.jobs.runOnce("audit-partition-maintenance", monthlyKey(), () => this.maintain());
   }
 
   async maintain() {

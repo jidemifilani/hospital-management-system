@@ -6,6 +6,7 @@ import { Readable } from "stream";
 import { LocalStorageDriver } from "./local-storage.driver";
 import { S3StorageDriver } from "./s3-storage.driver";
 import { StorageDriver, storageKeyFor } from "./storage.driver";
+import { UnavailableStorageDriver } from "./unavailable-storage.driver";
 
 export interface StoredFile {
   storageKey: string;
@@ -50,6 +51,8 @@ export class StorageService {
     const selected = (this.config.get<string>("STORAGE_DRIVER") ?? "local").toLowerCase();
 
     if (selected === "local") {
+      // Vercel sets VERCEL=1 in every function. Its disk keeps nothing.
+      if (this.config.get<string>("VERCEL")) return new UnavailableStorageDriver();
       const root = resolve(
         this.config.get<string>("FILE_STORAGE_ROOT") ?? join(process.cwd(), "storage", "documents"),
       );

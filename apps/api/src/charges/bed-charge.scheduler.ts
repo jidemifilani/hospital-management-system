@@ -32,7 +32,7 @@ export class BedChargeScheduler {
     // (source, sourceRef), but two copies racing would have one of them
     // failing on the constraint and logging an error for work that was
     // actually fine.
-    await this.jobs.runOnce("nightly-bed-charges", dailyKey(), () => this.chargeTonight());
+    return this.jobs.runOnce("nightly-bed-charges", dailyKey(), () => this.chargeTonight());
   }
 
   /** The work itself. Callable by hand to backfill after an outage. */

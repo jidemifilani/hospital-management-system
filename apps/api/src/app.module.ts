@@ -76,6 +76,8 @@ import { ReportBuilderModule } from "./report-builder/report-builder.module";
 import { SchedulingModule } from "./common/scheduling/scheduling.module";
 import { GroupModule } from "./group/group.module";
 import { MessagingModule } from "./messaging/messaging.module";
+import { CronModule } from "./cron/cron.module";
+import { schedulerMode } from "./cron/scheduled-jobs";
 import { APP_INTERCEPTOR, APP_GUARD } from "@nestjs/core";
 import { AuditInterceptor } from "./common/interceptors/audit.interceptor";
 import { TenantInterceptor } from "./common/tenancy/tenant.interceptor";
@@ -104,7 +106,12 @@ import { GlobalThrottlerGuard } from "./common/guards/global-throttler.guard";
     }),
 
     EventEmitterModule.forRoot(),
-    ScheduleModule.forRoot(),
+    // In-process timers, unless the host's own scheduler calls the jobs over
+    // HTTP instead (JOB_SCHEDULER=http; see ScheduledJobsService). Never both:
+    // a timer firing in a function that is then frozen claims its period and
+    // leaves the work half done.
+    ...(schedulerMode() === "in-process" ? [ScheduleModule.forRoot()] : []),
+    CronModule,
 
     BullModule.forRootAsync({
       inject: [ConfigService],

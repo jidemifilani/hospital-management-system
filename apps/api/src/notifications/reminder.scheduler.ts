@@ -1,5 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { Cron, CronExpression } from "@nestjs/schedule";
+import { Cron } from "@nestjs/schedule";
 import {
   dailyKey,
   hourlyKey,
@@ -19,10 +19,10 @@ export class ReminderScheduler {
   ) {}
 
   /** Run every hour on the hour — finds appointments 24h and 1h away and sends reminders */
-  @Cron(CronExpression.EVERY_HOUR)
+  @Cron("0 * * * *")
   async sendAppointmentReminders() {
     // Hourly key: the same hour must not send a patient two reminders.
-    await this.jobs.runOnce("appointment-reminders", hourlyKey(), () => this.sendRemindersNow());
+    return this.jobs.runOnce("appointment-reminders", hourlyKey(), () => this.sendRemindersNow());
   }
 
   async sendRemindersNow() {
@@ -76,9 +76,9 @@ export class ReminderScheduler {
   }
 
   /** Midnight daily — mark overdue invoices */
-  @Cron(CronExpression.EVERY_DAY_AT_MIDNIGHT)
+  @Cron("0 0 * * *")
   async markOverdueInvoices() {
-    await this.jobs.runOnce("mark-overdue-invoices", dailyKey(), () => this.markOverdueNow());
+    return this.jobs.runOnce("mark-overdue-invoices", dailyKey(), () => this.markOverdueNow());
   }
 
   async markOverdueNow() {
