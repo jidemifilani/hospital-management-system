@@ -96,7 +96,7 @@ export class ReportsService {
   async runDue() {
     // Without this, a deploy overlapping 07:00 delivers every due report
     // twice — to the recipients the hospital configured, not to us.
-    await this.jobs.runOnce("scheduled-reports", dailyKey(), () => this.dispatchDue());
+    return this.jobs.runOnce("scheduled-reports", dailyKey(), () => this.dispatchDue());
   }
 
   async dispatchDue() {

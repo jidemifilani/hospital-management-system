@@ -256,3 +256,32 @@ backup job should not hold.
 **The `backup`, `proxy` and `migrate` services in `docker-compose.yml` are not
 used on this route.** Compose stays as it is for the single-server option and
 for local work.
+
+## The API on Vercel instead of Render
+
+Possible, and how the first deployment was done: two Vercel projects on this
+repository, `apps/web` and `apps/api` (`apps/api/vercel.json` holds the
+install, build and schedule settings). What changes:
+
+- **Scheduled jobs** run from Vercel Cron, not timers. Set `JOB_SCHEDULER=http`
+  and a `CRON_SECRET` of at least 32 characters; Vercel calls
+  `/api/v1/cron/<job>` with it. `scheduled-jobs.spec.ts` fails if
+  `vercel.json` misses a job or has its time wrong. Vercel runs them on
+  production deployments only, in UTC.
+- **Messages arrive by polling** (every 30–60 s) rather than instantly:
+  functions cannot hold the socket open.
+- **Documents are refused** with a message until a bucket is connected
+  (`STORAGE_DRIVER=s3`): the function's disk keeps nothing.
+- **Turn Vercel Authentication off on the API project.** The browser and the
+  web server call it directly; the API checks its own tokens. Leave it on for
+  the web project until the hospital is ready to let staff in.
+- `TRUST_PROXY_HOPS=1`. Vercel replaces `X-Forwarded-For` with the caller's
+  address, so one hop is right; check with `/api/v1/health/whoami`.
+- Neon through the Vercel Marketplace: use its `POSTGRES_PRISMA_URL` as
+  `DATABASE_URL` and `DATABASE_URL_UNPOOLED` as `DIRECT_URL`. Run
+  `prisma migrate deploy` and the first-run setup from a machine, with the
+  production `FIELD_ENCRYPTION_KEY` in the environment.
+
+Moving the API to Render later needs no code change: unset `JOB_SCHEDULER`,
+point `NEXT_PUBLIC_API_URL` at Render and rebuild the web app.
+

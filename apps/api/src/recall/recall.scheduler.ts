@@ -1,5 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { Cron, CronExpression } from "@nestjs/schedule";
+import { Cron } from "@nestjs/schedule";
 import { dailyKey, JobGuardService } from "../common/scheduling/job-guard.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { RecallService } from "./recall.service";
@@ -21,9 +21,9 @@ export class RecallScheduler {
     private jobs: JobGuardService,
   ) {}
 
-  @Cron(CronExpression.EVERY_DAY_AT_1AM)
+  @Cron("0 1 * * *")
   async sweepMissedFollowUps() {
-    await this.jobs.runOnce("missed-follow-up-sweep", dailyKey(), () => this.sweepNow());
+    return this.jobs.runOnce("missed-follow-up-sweep", dailyKey(), () => this.sweepNow());
   }
 
   async sweepNow() {
