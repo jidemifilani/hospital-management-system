@@ -5,10 +5,10 @@ import { Readable } from "stream";
 /**
  * Where uploaded bytes live, behind one interface.
  *
- * Two drivers implement it: local disk, which is what a single server wants,
- * and S3, which is what anything else needs. On a managed host the container
- * filesystem does not survive a deploy, so local disk there means patient
- * documents are destroyed every time the service restarts.
+ * Local disk is what a single server wants; S3, or a private Vercel Blob store
+ * when the API runs on Vercel, is what anything else needs. On a managed host
+ * the container filesystem does not survive a deploy, so local disk there means
+ * patient documents are destroyed every time the service restarts.
  *
  * Every method is async, including `exists` and `sizeOf`. They were
  * synchronous while disk was the only option; no object store can answer
@@ -65,7 +65,7 @@ export const SAFE_EXTENSIONS: ReadonlySet<string> = new Set([
 /**
  * The key for a new upload.
  *
- * Shared by both drivers so the rule holds wherever the bytes go: the key is
+ * Shared by every driver so the rule holds wherever the bytes go: the key is
  * generated here and never derived from the uploader's filename, so
  * "../../etc/passwd" is not a path this can be talked into writing to. Only
  * the extension survives, and only one on the list above.

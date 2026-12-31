@@ -33,6 +33,29 @@ export const ALLOWED_MIME: Record<string, string[]> = {
 
 export const MAX_BYTES = 25 * 1024 * 1024;
 
+/**
+ * Vercel refuses any function request over 4.5 MB before the API sees it,
+ * with an error page the web app cannot explain. 4 MB leaves room for the
+ * multipart framing and the form fields that travel with the file.
+ */
+export const VERCEL_MAX_BYTES = 4 * 1024 * 1024;
+
+/**
+ * What one upload may weigh on this host: MAX_BYTES on a server of its own,
+ * VERCEL_MAX_BYTES on Vercel, which sets VERCEL=1 in every function.
+ *
+ * Read from the environment rather than ConfigService because the upload
+ * interceptor's limit is fixed when the controller class is defined, and the
+ * interceptor and assertAcceptable must agree. summary() hands the same number
+ * to the web app, so the page refuses an oversized file before sending it
+ * instead of after Vercel has.
+ */
+export function uploadLimitBytes(env: NodeJS.ProcessEnv = process.env): number {
+  return env.VERCEL ? VERCEL_MAX_BYTES : MAX_BYTES;
+}
+
+export const UPLOAD_LIMIT_BYTES = uploadLimitBytes();
+
 export interface UploadInput {
   title: string;
   description?: string;
@@ -58,9 +81,9 @@ export class DocumentsService {
   assertAcceptable(file: { mimetype: string; size: number; originalname: string }) {
     if (!file.size) throw new BadRequestException("The uploaded file is empty");
 
-    if (file.size > MAX_BYTES) {
+    if (file.size > UPLOAD_LIMIT_BYTES) {
       throw new BadRequestException(
-        `File is ${(file.size / 1024 / 1024).toFixed(1)}MB; the limit is ${MAX_BYTES / 1024 / 1024}MB`,
+        `File is ${(file.size / 1024 / 1024).toFixed(1)}MB; the limit is ${UPLOAD_LIMIT_BYTES / 1024 / 1024}MB`,
       );
     }
 
@@ -327,6 +350,7 @@ export class DocumentsService {
       total,
       deleted,
       restricted,
+      maxUploadBytes: UPLOAD_LIMIT_BYTES,
       totalBytes: byCategory.reduce((a, c) => a + (c._sum.sizeBytes ?? 0), 0),
       byCategory: byCategory.map((c) => ({
         category: c.category,
