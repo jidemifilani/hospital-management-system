@@ -14,7 +14,7 @@ import {
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import type { Response } from "express";
-import { DocumentsService, MAX_BYTES } from "./documents.service";
+import { DocumentsService, UPLOAD_LIMIT_BYTES } from "./documents.service";
 import { JwtAuthGuard } from "../common/guards/jwt-auth.guard";
 import { PermissionsGuard } from "../common/guards/permissions.guard";
 import { RequirePermissions } from "../common/decorators/permissions.decorator";
@@ -74,7 +74,7 @@ export class DocumentsController {
   // Held in memory so the checksum can be taken and the type checked before
   // anything is written; the cap is enforced here as well as in the service so
   // an oversized body is rejected before it is all read.
-  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_BYTES } }))
+  @UseInterceptors(FileInterceptor("file", { limits: { fileSize: UPLOAD_LIMIT_BYTES } }))
   upload(
     @UploadedFile() file: Express.Multer.File,
     @Body() body: UploadDocumentDto,

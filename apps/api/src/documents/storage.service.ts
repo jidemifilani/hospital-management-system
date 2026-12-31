@@ -7,6 +7,7 @@ import { LocalStorageDriver } from "./local-storage.driver";
 import { S3StorageDriver } from "./s3-storage.driver";
 import { StorageDriver, storageKeyFor } from "./storage.driver";
 import { UnavailableStorageDriver } from "./unavailable-storage.driver";
+import { VercelBlobStorageDriver } from "./vercel-blob-storage.driver";
 
 export interface StoredFile {
   storageKey: string;
@@ -23,8 +24,10 @@ export interface StoredFile {
  * Railway or Fly the container filesystem is replaced on every deploy, so a
  * document written to disk is a patient record that vanishes the next time
  * the service ships. Nothing warns you — the row stays, the file does not.
+ * `STORAGE_DRIVER=vercel-blob` is the same idea for the API on Vercel: a
+ * private Vercel Blob store in the same account.
  *
- * Two rules the rest of the system depends on, and both hold for either
+ * Two rules the rest of the system depends on, and both hold for every
  * driver:
  *  - the key is generated in storageKeyFor() and never derived from the
  *    uploader's filename, so "../../etc/passwd" is not a path this can be
@@ -32,9 +35,9 @@ export interface StoredFile {
  *  - the bytes sit outside anything the web server serves, so a file is only
  *    ever reachable through an endpoint that checks who is asking.
  *
- * The driver is chosen once, at startup, and an S3 selection with missing
- * settings refuses to boot rather than falling back to a disk that will be
- * wiped. Quietly degrading to local storage is how you find out, months
+ * The driver is chosen once, at startup, and an S3 or Blob selection with
+ * missing settings refuses to boot rather than falling back to a disk that
+ * will be wiped. Quietly degrading to local storage is how you find out, months
  * later, that nothing has been kept.
  */
 @Injectable()
@@ -85,7 +88,21 @@ export class StorageService {
       return new S3StorageDriver({ bucket, region, accessKeyId, secretAccessKey, endpoint });
     }
 
-    throw new Error(`Unknown STORAGE_DRIVER "${selected}". Use "local" or "s3".`);
+    if (selected === "vercel-blob") {
+      // Vercel adds this to the project when a Blob store is connected to it.
+      const token = this.config.get<string>("BLOB_READ_WRITE_TOKEN") ?? "";
+      if (!token) {
+        throw new Error(
+          "STORAGE_DRIVER=vercel-blob needs BLOB_READ_WRITE_TOKEN: connect a private Blob store " +
+            "to this project. Refusing to start rather than accepting uploads it cannot keep.",
+        );
+      }
+      return new VercelBlobStorageDriver(token);
+    }
+
+    throw new Error(
+      `Unknown STORAGE_DRIVER "${selected}". Use "local", "s3" or "vercel-blob".`,
+    );
   }
 
   async save(buffer: Buffer, originalName: string): Promise<StoredFile> {

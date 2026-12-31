@@ -270,11 +270,22 @@ install, build and schedule settings). What changes:
   production deployments only, in UTC.
 - **Messages arrive by polling** (every 30–60 s) rather than instantly:
   functions cannot hold the socket open.
-- **Documents are refused** with a message until a bucket is connected
-  (`STORAGE_DRIVER=s3`): the function's disk keeps nothing.
+- **Documents go to a private Vercel Blob store**, because the function's disk
+  keeps nothing; until one is connected, uploads are refused with a message.
+  From a folder linked to the API project, run
+  `vercel blob create-store <name> --access private --region lhr1 --yes --environment production`.
+  That adds `BLOB_READ_WRITE_TOKEN`. Then set `STORAGE_DRIVER=vercel-blob` and
+  redeploy. The store must be private: then only the API, which holds the
+  token, can read a document, through its permission-checked and audited
+  download endpoint.
+- **Uploads are capped at 4MB on Vercel**, not 25MB: Vercel refuses any
+  request over 4.5MB before the API sees it. The documents page reads the
+  limit from the API, so it warns before sending.
 - **Turn Vercel Authentication off on the API project.** The browser and the
-  web server call it directly; the API checks its own tokens. Leave it on for
-  the web project until the hospital is ready to let staff in.
+  web server call it directly; the API checks its own tokens. For the web
+  project, Vercel's default protection covers only the per-deployment
+  addresses: the production address (`<project>.vercel.app`) is public. Check
+  it with a request that carries no cookies before relying on it.
 - `TRUST_PROXY_HOPS=1`. Vercel replaces `X-Forwarded-For` with the caller's
   address, so one hop is right; check with `/api/v1/health/whoami`.
 - Neon through the Vercel Marketplace: use its `POSTGRES_PRISMA_URL` as
@@ -283,5 +294,7 @@ install, build and schedule settings). What changes:
   production `FIELD_ENCRYPTION_KEY` in the environment.
 
 Moving the API to Render later needs no code change: unset `JOB_SCHEDULER`,
-point `NEXT_PUBLIC_API_URL` at Render and rebuild the web app.
+point `NEXT_PUBLIC_API_URL` at Render and rebuild the web app. Documents can
+stay where they are: copy `BLOB_READ_WRITE_TOKEN` across and keep
+`STORAGE_DRIVER=vercel-blob`. Off Vercel, the 25MB upload limit applies again.
 

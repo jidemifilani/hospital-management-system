@@ -29,6 +29,21 @@ const sizeOf = (bytes: number) =>
     : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB`
       : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
+/** One query for the page's figures and the upload dialog's limit. */
+const useDocumentsSummary = () =>
+  useQuery({
+    queryKey: ["documents-summary"],
+    queryFn: async () => (await api.get("/documents/summary")).data,
+  });
+
+/**
+ * Only until the summary arrives, which it normally already has: the dialog
+ * opens from the page that loaded it. The API reports the real limit for its
+ * host: 25MB on a server of its own, 4MB on Vercel, which refuses a larger
+ * request before the API sees it, with an error this page could not explain.
+ */
+const FALLBACK_MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
+
 /**
  * Downloads through the API so the request carries the session token — the
  * files are not on a public path, and every fetch is permission-checked and
@@ -90,7 +105,10 @@ function UploadDialog({ supersedes, onClose }: { supersedes?: any; onClose: () =
     onError: (e: Error) => toast({ title: e.message, variant: "destructive" }),
   });
 
-  const tooBig = file ? file.size > 25 * 1024 * 1024 : false;
+  const { data: summary } = useDocumentsSummary();
+  const maxBytes: number = summary?.maxUploadBytes ?? FALLBACK_MAX_UPLOAD_BYTES;
+  const limit = `${Math.round(maxBytes / 1024 / 1024)}MB`;
+  const tooBig = file ? file.size > maxBytes : false;
 
   return (
     <Dialog open onOpenChange={onClose}>
@@ -113,11 +131,11 @@ function UploadDialog({ supersedes, onClose }: { supersedes?: any; onClose: () =
             {file && (
               <p className={`text-xs ${tooBig ? "text-red-600" : "text-muted-foreground"}`}>
                 {file.name} · {sizeOf(file.size)}
-                {tooBig && " — over the 25MB limit"}
+                {tooBig && ` — over the ${limit} limit`}
               </p>
             )}
             <p className="text-xs text-muted-foreground">
-              PDF, images, DICOM, Word, Excel or text. Up to 25MB.
+              PDF, images, DICOM, Word, Excel or text. Up to {limit}.
             </p>
           </div>
 
@@ -310,10 +328,7 @@ export function DocumentsPage() {
       })).data,
   });
 
-  const { data: summary } = useQuery({
-    queryKey: ["documents-summary"],
-    queryFn: async () => (await api.get("/documents/summary")).data,
-  });
+  const { data: summary } = useDocumentsSummary();
 
   return (
     <div className="space-y-6">

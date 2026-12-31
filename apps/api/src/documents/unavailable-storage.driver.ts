@@ -10,10 +10,10 @@ import { StorageDriver } from "./storage.driver";
  * instance is. Writing a document there would answer "uploaded" for a file no
  * later request can find. So every upload and download is refused, with a
  * message that says what is missing, until a bucket is connected
- * (STORAGE_DRIVER=s3). Everything else in the API keeps working.
+ * (STORAGE_DRIVER=vercel-blob or s3). Everything else in the API keeps working.
  */
 export class UnavailableStorageDriver implements StorageDriver {
-  readonly name = "none (this host keeps no files; set STORAGE_DRIVER=s3)";
+  readonly name = "none (this host keeps no files; set STORAGE_DRIVER=vercel-blob or s3)";
 
   private refuse(): never {
     throw new ServiceUnavailableException(

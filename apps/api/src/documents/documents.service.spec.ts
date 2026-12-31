@@ -1,5 +1,5 @@
 import { BadRequestException, NotFoundException, ForbiddenException } from "@nestjs/common";
-import { DocumentsService, MAX_BYTES } from "./documents.service";
+import { DocumentsService, MAX_BYTES, UPLOAD_LIMIT_BYTES } from "./documents.service";
 
 /**
  * Documents attached to a patient are protected health information, so the
@@ -247,5 +247,23 @@ describe("DocumentsService removal", () => {
     await expect(ctx.service.remove("doc-1", "   ", ORG)).rejects.toBeInstanceOf(
       BadRequestException,
     );
+  });
+});
+
+describe("DocumentsService summary", () => {
+  it("tells the web app the upload limit this host enforces", async () => {
+    const prisma = {
+      document: {
+        count: jest.fn().mockResolvedValue(0),
+        groupBy: jest.fn().mockResolvedValue([]),
+      },
+    } as any;
+    const service = new DocumentsService(prisma, {} as any);
+
+    const summary = await service.summary(ORG);
+
+    // The same number the upload interceptor and assertAcceptable use, so the
+    // page refuses an oversized file before sending it, not after.
+    expect(summary.maxUploadBytes).toBe(UPLOAD_LIMIT_BYTES);
   });
 });
