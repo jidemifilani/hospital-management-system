@@ -7,8 +7,8 @@ const prisma = new PrismaClient();
 /**
  * Refuses to run against a production database.
  *
- * This seed creates sign-ins whose passwords are published in the README --
- * admin@caresync.ng / Admin@123456 among them. On a hospital's live database
+ * This seed creates sign-ins whose passwords are written below, in a public
+ * repository, an administrator's among them. On a hospital's live database
  * that is not demo data, it is an administrator account with a password
  * anyone can look up, and nothing about a successful seed would say so.
  *
@@ -22,7 +22,7 @@ function refuseInProduction() {
 
   console.error(
     "Refusing to seed: NODE_ENV is production and this seed creates accounts " +
-      "whose passwords are in the README. Set SEED_PRODUCTION=\"yes-this-is-demo-data\" " +
+      "whose passwords are public. Set SEED_PRODUCTION=\"yes-this-is-demo-data\" " +
       "if demo data really is what you want here.",
   );
   process.exit(1);

@@ -12,7 +12,7 @@ import { ChartSeeder } from "../accounting/chart.seeder";
  *   node dist/cli/bootstrap.js
  *
  * A new deployment has to start somewhere. The seed cannot be it: its
- * passwords are published in the README, so it refuses to run in production.
+ * passwords are public, so it refuses to run in production.
  * And the admin screens cannot either, because nobody can sign in to them
  * until somebody exists. This is the way in, and it works exactly once — it
  * refuses to run against a database that already has a hospital in it.

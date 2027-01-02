@@ -156,8 +156,9 @@ new API address is compiled in.
 
 ## 7. The first hospital and its first administrator
 
-Do **not** seed. The seed creates accounts whose passwords are in the README,
-and it refuses to run when `NODE_ENV=production` for that reason.
+Do **not** seed. The seed creates accounts whose passwords are public, in
+`apps/api/prisma/seed.ts`, and it refuses to run when `NODE_ENV=production` for
+that reason.
 
 Instead, once the first deploy is live, open a **Shell** on the API service in
 the Render dashboard and run:
