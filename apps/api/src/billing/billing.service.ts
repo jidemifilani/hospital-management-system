@@ -227,8 +227,9 @@ export class BillingService {
     const amountNaira = amount / 100;
     const newAmountPaid = Number(inv.amountPaid) + amountNaira;
     const newStatus = newAmountPaid >= Number(inv.total) ? "PAID" : "PARTIALLY_PAID";
+    const receivedById = await this.staffToCredit(inv.createdById, inv.organizationId);
 
-    await this.prisma.$transaction([
+    const [payment] = await this.prisma.$transaction([
       this.prisma.payment.create({
         data: {
           invoiceId,
@@ -236,7 +237,7 @@ export class BillingService {
           method: channel.toUpperCase() === "CARD" ? "POS_CARD" : "BANK_TRANSFER",
           reference,
           notes: `Paystack online payment (${channel})`,
-          receivedById: inv.createdById,
+          receivedById,
           organizationId: inv.organizationId,
         },
       }),
@@ -246,7 +247,40 @@ export class BillingService {
       }),
     ]);
 
+    // The same event as a payment taken at the desk, so the money reaches the
+    // ledger as well as the invoice.
+    this.events.emit("payment.received", {
+      paymentId: payment.id,
+      organizationId: inv.organizationId,
+    });
+
     return { received: true };
+  }
+
+  /**
+   * The staff record an online payment is credited to.
+   *
+   * Nobody takes this money at a desk, but a payment has to name a member of
+   * staff. An invoice's `createdById` is usually a user's id, not a staff id,
+   * and writing it onto the payment broke the foreign key, so the payment was
+   * lost. When whoever raised the invoice has no staff record here, any active
+   * member of staff will do, as for an online pharmacy order.
+   */
+  private async staffToCredit(createdById: string, organizationId: string): Promise<string> {
+    const creator = await this.prisma.staff.findFirst({
+      where: { organizationId, OR: [{ id: createdById }, { userId: createdById }] },
+      select: { id: true },
+    });
+    const staff =
+      creator ??
+      (await this.prisma.staff.findFirst({
+        where: { organizationId, isActive: true },
+        select: { id: true },
+      }));
+
+    // Thrown, not swallowed: an error makes Paystack send the notice again.
+    if (!staff) throw new NotFoundException("No staff record to credit this payment to");
+    return staff.id;
   }
 
   /**
