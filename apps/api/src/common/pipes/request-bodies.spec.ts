@@ -26,7 +26,7 @@ const API_SRC = path.resolve(__dirname, "../..");
  * untyped — at which point the note below is no longer true and should go.
  */
 const DELIBERATELY_LOOSE: Record<string, string> = {
-  "billing/billing.controller.ts":
+  "billing/paystack-webhook.controller.ts":
     "the Paystack webhook: their shape, more fields than we read, and " +
     "authenticity comes from the HMAC over the raw body",
   "site-settings/site-settings.controller.ts":

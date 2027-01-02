@@ -92,12 +92,15 @@ for a discharge summary.
 ## 4. Render — the API
 
 Point Render at the repository and let it read `render.yaml`, then fill in the
-`sync: false` values. Two to get right:
+`sync: false` values. Three to get right:
 
 - `WEB_URL` — the public address of the web app. Left wrong, Paystack returns a
   patient to `localhost` after they have paid.
 - `CORS_ORIGINS` — the same address. Left wrong, the browser is refused by the
   API and the console fills with CORS errors that look like an outage.
+- `PAYSTACK_SECRET_KEY` — and, in the Paystack dashboard, the webhook URL:
+  `https://<API address>/api/v1/billing/webhooks/paystack`. Paystack reports each
+  payment there. Without it, an invoice paid online stays unpaid.
 
 The service binds whatever port Render injects as `PORT`. Health checks hit
 `/api/v1/health`, which reports database latency as well as liveness.
@@ -153,8 +156,9 @@ new API address is compiled in.
 
 ## 7. The first hospital and its first administrator
 
-Do **not** seed. The seed creates accounts whose passwords are in the README,
-and it refuses to run when `NODE_ENV=production` for that reason.
+Do **not** seed. The seed creates accounts whose passwords are public, in
+`apps/api/prisma/seed.ts`, and it refuses to run when `NODE_ENV=production` for
+that reason.
 
 Instead, once the first deploy is live, open a **Shell** on the API service in
 the Render dashboard and run:
@@ -209,8 +213,8 @@ In this order, because each one tells you something different:
 5. Upload a document, then **redeploy the API and download it again**. This is
    the one test that proves `STORAGE_DRIVER=s3` is really in effect; with local
    disk it will have vanished.
-6. Take a payment with a Paystack test key and confirm the callback lands back
-   on your own domain.
+6. Pay an invoice with a Paystack test key. Confirm the callback lands back on
+   your own domain, and that the invoice then shows as paid.
 7. Trigger a scheduled report and confirm it arrives.
 8. Run the backup job by hand from the Render dashboard. Check the object
    appears in the bucket, and that the job **fails** if the bucket name is

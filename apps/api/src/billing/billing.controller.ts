@@ -1,11 +1,9 @@
 import {
-  Controller, Get, Post, Body, Param, Query, Headers, RawBodyRequest,
-  UseGuards, ParseIntPipe, DefaultValuePipe, Req, BadRequestException,
+  Controller, Get, Post, Body, Param, Query,
+  UseGuards, ParseIntPipe, DefaultValuePipe,
 } from "@nestjs/common";
-import type { Request } from "express";
 import { ApiTags, ApiBearerAuth } from "@nestjs/swagger";
 import { BillingService } from "./billing.service";
-import { PaystackService } from "./paystack.service";
 import { CreateInvoiceDto } from "./dto/create-invoice.dto";
 import { RecordPaymentDto } from "./dto/record-payment.dto";
 import { JwtAuthGuard } from "../common/guards/jwt-auth.guard";
@@ -20,10 +18,7 @@ import type { JwtPayload } from "@hms/types";
 @Controller("billing")
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 export class BillingController {
-  constructor(
-    private readonly billing: BillingService,
-    private readonly paystack: PaystackService,
-  ) {}
+  constructor(private readonly billing: BillingService) {}
 
   @Post("invoices")
   @RequirePermissions(PERMISSIONS.BILLING_CREATE)
@@ -62,30 +57,6 @@ export class BillingController {
   @RequirePermissions(PERMISSIONS.BILLING_READ)
   findOne(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
     return this.billing.findOne(id, user.organizationId!);
-  }
-
-  /**
-   * Deliberately an `any` body, and the one in the API that should stay that
-   * way.
-   *
-   * Paystack decides this shape, not us, and sends more fields than we read.
-   * The global pipe runs with `whitelist` and `forbidNonWhitelisted`, so a DTO
-   * here would strip or reject a perfectly good callback and lose the payment
-   * it was telling us about. Authenticity comes from the HMAC over the raw
-   * body, checked below, which is a stronger guarantee than any field check:
-   * a forged payload fails the signature whatever its shape.
-   */
-  @Post("webhooks/paystack")
-  async paystackWebhook(
-    @Req() req: RawBodyRequest<Request>,
-    @Headers("x-paystack-signature") signature: string,
-    @Body() body: any,
-  ) {
-    const raw = req.rawBody?.toString() ?? JSON.stringify(body);
-    if (!this.paystack.verifyWebhookSignature(raw, signature)) {
-      throw new BadRequestException("Invalid webhook signature");
-    }
-    return this.billing.handlePaystackWebhook(body);
   }
 
   @Post("invoices/:id/pay/initiate")
